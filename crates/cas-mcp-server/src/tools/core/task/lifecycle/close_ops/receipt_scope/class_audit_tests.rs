@@ -84,6 +84,7 @@ fn uncertain_crate_class_audit_prescribes_both_and_requires_target_match_cas_680
         no_default_features: false,
         target: None,
         ran: None,
+        batch: None,
         test: Some(crate::factory_worker_check::TestReceipt {
             filter: String::new(),
             harness: None,
@@ -96,11 +97,12 @@ fn uncertain_crate_class_audit_prescribes_both_and_requires_target_match_cas_680
                 runner: "nextest".into(),
                 scope: crate::factory_worker_check::widened::Scope::Crate("fixture".into()),
                 reason: "widened:unclassified-rust-input".into(),
-                configs: Default::default(),
+                configs: Default::default(), inherited: 0,
             }),
             selected_log: None,
             host_path_opt_out: None,
             supervisor_recorded: None,
+            batch: None,
         }),
     };
     std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();

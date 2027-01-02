@@ -1,4 +1,4 @@
-import { IDBFactory, IDBDatabase } from "fake-indexeddb";
+import { IDBFactory, IDBDatabase, IDBObjectStore } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { CommanderJournal, deliveryScope, DELIVERY_DB, type CredentialFence, type DeliveryScope, type StoredReply } from "./commander-journal";
 import type { PendingSend } from "./conversation-store";
@@ -533,6 +533,55 @@ describe("atomic Commander journal", () => {
     await a.reconcile(scope, rows, [], fence);
     await b.importLegacy(scope, [item], fence);
     expect((await a.read(scope)).sends).toEqual([]);
+  });
+  const dispatchAll = async (journal: CommanderJournal, ids: string[]) => {
+    const wire: string[] = [];
+    for (const id of ids) await journal.dispatch(scope, id, fence, () => { wire.push(id); return true; });
+    return wire;
+  };
+  it("refuses the 21st held send and dispatches all 20 already accepted, oldest first (cas-658c65f5)", async () => {
+    const { a, b, make } = journals();
+    const ids = Array.from({ length: 21 }, (_, index) => `m${index}`);
+    const results: string[] = [];
+    for (const [index, id] of ids.entries()) results.push(await a.reconcile(scope, [], [{ ...send(id), at: 1_000 + index }], fence));
+    expect(results).toEqual([...Array(20).fill("kept"), "full"]);
+    expect(await b.reconcile({ ...scope, database_id: "db-b" }, [], [send("other")], fence), "the limit is per conversation").toBe("kept");
+    expect(await a.reconcile(scope, [send("m19")], [send("m19-edited"), send("extra")], fence), "a refusal writes nothing").toBe("full");
+    expect(await a.reconcile(scope, [send("m19")], [{ ...send("m19-edited"), at: 1_019 }], fence), "an edit takes its original's place").toBe("kept");
+    expect(await dispatchAll(make(), ["m20"]), "a refused send has nothing to dispatch").toEqual([]);
+    const restored = (await make().read(scope)).sends.map(({ id }) => id);
+    expect(restored).toEqual([...ids.slice(0, 19), "m19-edited"]);
+    expect(await dispatchAll(make(), restored)).toEqual(restored);
+    await a.acknowledge(scope, { client_ref: "m0", notification_id: 99, target: "supervisor", stamped: true }, fence);
+    expect(await a.reconcile(scope, [], [send("m20")], fence), "a delivery frees a place").toBe("kept");
+  });
+  it("refuses a send past the byte cap without displacing or freezing the kept one (cas-658c65f5)", async () => {
+    const { a, make } = journals();
+    const large = (id: string, length = 33_000) => ({ ...send(id), text: "x".repeat(length) });
+    const room = 64_000 - JSON.stringify([large("first"), large("fits", 0)]).length;
+    expect(await a.reconcile(scope, [], [large("first")], fence)).toBe("kept");
+    expect(await a.reconcile(scope, [], [large("second")], fence)).toBe("full");
+    expect(await a.reconcile(scope, [], [large("fits", room + 1)], fence)).toBe("full");
+    expect(await a.reconcile(scope, [], [large("fits", room)], fence)).toBe("kept");
+    expect(await dispatchAll(make(), ["first", "second", "fits"])).toEqual(["first", "fits"]);
+    expect((await a.read(scope)).sends.map(({ id, state }) => [id, state]), "settling may grow past the cap").toEqual([["first", "sending"], ["fits", "sending"]]);
+  });
+  it.each([63_996, 63_997])("imports a %i-character legacy queue whole, so its held send still dispatches (cas-658c65f5)", async (length) => {
+    const { a, b, make } = journals();
+    const queue = [{ ...send("on-wire"), state: "sending" as const, text: "" }, send("waiting")];
+    queue[0].text = "x".repeat(length - JSON.stringify(queue).length);
+    expect(JSON.stringify(queue)).toHaveLength(length);
+    const put = IDBObjectStore.prototype.put;
+    const full = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(function (this: IDBObjectStore, value, key) {
+      queueMicrotask(() => this.transaction.abort());
+      return put.call(this, value, key);
+    });
+    expect(await a.importLegacy(scope, queue, fence), "the caller must keep the originals").toBe("not-saved");
+    full.mockRestore();
+    expect((await b.read(scope)).sends, "an aborted move leaves no partial copy").toEqual([]);
+    expect(await a.importLegacy(scope, queue, fence)).toBe("kept");
+    expect((await b.read(scope)).sends.map(({ id, state }) => [id, state])).toEqual([["on-wire", "unconfirmed"], ["waiting", "held"]]);
+    expect(await dispatchAll(make(), ["on-wire", "waiting"])).toEqual(["waiting"]);
   });
 });
 

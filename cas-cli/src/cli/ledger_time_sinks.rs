@@ -173,6 +173,8 @@ pub(super) struct TimeSinks {
     peer_latency: Measure<Peers>,
     delivery_reason_minutes: Measure<delivery_reasons::DeliveryReasons>,
     tokens_per_shipped_fix: Measure<Shipped>,
+    /// Turns in the window recorded by this project's other machines: in the cost views only.
+    synced_turns_outside_host_timing: usize,
     top_five: Vec<Sink>,
     ranking_scope: &'static str,
     #[serde(flatten)]
@@ -231,9 +233,18 @@ pub(super) fn build(
     since: Time,
     until: Time,
 ) -> Result<TimeSinks> {
-    let canonical = crate::cloud::canonical_id_from_config_toml(root);
-    events.retain(|e| e.occurred_at < until && (!e.from_cloud || canonical.as_ref() == Some(&e.project_id)));
+    // Import stores this project's synced rows under the empty project key. Cost
+    // views count all of them; timing views join this host's agents and leases,
+    // so they read only the rows recorded here.
+    events.retain(|e| e.occurred_at < until && e.project_id.is_empty());
+    let mut project_events = events.clone();
+    drop_superseded(&mut project_events);
+    events.retain(|e| !e.from_cloud);
     drop_superseded(&mut events);
+    let synced_turns_outside_host_timing = project_events
+        .iter()
+        .filter(|e| e.from_cloud && e.occurred_at >= since && matches!(e.payload, QualityPayload::Turn { .. }))
+        .count();
     let window = events.iter().filter(|e| e.occurred_at >= since);
     let mut supervisor = Supervisor::default();
     for event in window.clone() {
@@ -299,7 +310,7 @@ pub(super) fn build(
         missing_duration,
     };
     let phase_waterfall = measured(waterfall(db, &events, (since, until)));
-    let detail = detail::build(root, db, &events, (since, until), agents, &phase_waterfall);
+    let detail = detail::build(root, db, &events, &project_events, (since, until), agents, &phase_waterfall);
     let mut out = TimeSinks {
         phase_waterfall,
         worker_minutes: measured(workers(db, &events, agents, (since, until))),
@@ -309,7 +320,8 @@ pub(super) fn build(
         reviews,
         peer_latency: measured(peers(db, (since, until))),
         delivery_reason_minutes: measured(delivery_reasons::build(db, (since, until))),
-        tokens_per_shipped_fix: measured(shipped(db, &events, (since, until))),
+        tokens_per_shipped_fix: measured(shipped(db, &project_events, (since, until))),
+        synced_turns_outside_host_timing,
         top_five: vec![],
         ranking_scope: "Recorded wall/agent/job minutes; categories overlap and are not additive. Missing sensors are excluded.",
         detail,
@@ -529,6 +541,9 @@ fn recoveries(
         let metadata: Value = payload
             .and_then(|p| serde_json::from_str(&p).ok())
             .unwrap_or_default();
+        if crate::gates::facts::was_allowed(&metadata) {
+            continue;
+        }
         if !seen.insert((
             code.clone(),
             metadata["fact_id"].as_str().unwrap_or(&id).to_string(),
@@ -1015,7 +1030,7 @@ fn shipped(db: &Connection, events: &[QualityEvent], window: Span) -> Result<Shi
         input_per_fix: denominator.map(|n| tokens.input as f64 / n),
         output_per_fix: denominator.map(|n| tokens.output as f64 / n),
         tokens,
-        coverage: "Bugs with an observed main/master merge or published release membership in this window; retained attributed turns through window end. Train-only and closed-only tasks do not prove shipping. These attributed costs are a lower bound when turns lack task attribution.",
+        coverage: "Bugs with an observed main/master merge or published release membership in this window; retained attributed turns from every synced machine through window end. Cloud turns that arrive without spend are not stored. Train-only and closed-only tasks do not prove shipping. These attributed costs are a lower bound when turns lack task attribution.",
     })
 }
 
@@ -1135,6 +1150,11 @@ pub(super) fn render(out: &mut String, value: &Measure<TimeSinks>) {
             t.release_membership_known,
             t.coverage
         ))
+    );
+    let _ = writeln!(
+        out,
+        "  Synced turns from other machines: {} in window, counted in shipped-fix and model cost only; the other turn views cover this machine",
+        s.synced_turns_outside_host_timing
     );
     delivery_reasons::render(out, &s.delivery_reason_minutes);
     detail::render(out, &s.detail);
@@ -1318,6 +1338,15 @@ mod tests {
             .unwrap()
             .pop()
             .unwrap();
+        crate::gates::facts::record_allowed(
+            events.as_ref(),
+            &["H-05"],
+            Some(&task.id),
+            &worker.id,
+            "claude",
+            "warned",
+        )
+        .unwrap();
         crate::efficiency_facts::tool_succeeded(
             &root,
             "wrong-actor",
@@ -1611,6 +1640,7 @@ mod tests {
             15.0
         );
         assert_eq!(s["refusal_recovery_by_code"]["G-61"]["recovered"], 1);
+        assert!(s["refusal_recovery_by_code"]["H-05"].is_null(), "an allowed warning has nothing to recover");
         assert_eq!(
             s["peer_latency"]["cloud_created_to_admitted_minutes"]["total"],
             13.0
@@ -1779,5 +1809,71 @@ mod tests {
         assert!(missing["phase_boundaries"]["unavailable_sources"]["queue_enter"].is_string());
         assert!(missing["phase_boundaries"]["unavailable_sources"]["first_commit"].is_string());
         assert_eq!(missing["supervisor"]["turns"], 4);
+    }
+
+    #[test]
+    fn cost_views_count_synced_project_turns_once_and_host_timing_stays_local() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let root = crate::store::init_cas_dir(env.home()).unwrap();
+        env.set("CAS_ROOT", &root);
+        let mut fixed = Task::new("cas-shipped".into(), "Shipped bug".into());
+        fixed.task_type = TaskType::Bug;
+        crate::store::open_task_store(&root).unwrap().add(&fixed).unwrap();
+        cas_store::record_observed_delivery_merge(&root, &fixed.id, "factory/w", "main", "aaaaaaa", "bbbbbbb", "lead").unwrap();
+        let now = Utc::now();
+        let turn = |key: &str, input: u64, supersedes: Option<String>| {
+            let mut event = NewQualityEvent::new(key, QualityPayload::Turn {
+                woken_by: WakeChannel::Worker,
+                notice_kind: None,
+                supersedes,
+                actions: vec![cas_store::TurnAction::Answer],
+                no_op: false,
+                failure: None,
+                input_tokens: Some(input),
+                output_tokens: Some(1),
+                minutes: Some(1.0),
+                spend: Some(TurnSpend { harness: Some("claude".into()), model: Some("opus".into()), ..Default::default() }),
+            });
+            event.task_id = Some(fixed.id.clone());
+            event.actor = Some(format!("{key}-agent"));
+            event.occurred_at = now;
+            event
+        };
+        // Each machine's rows go through the real writer and wire form.
+        let wires = |dir: &Path, project: &str| {
+            cas_store::quality_events_after(dir, 0, 10).unwrap().iter().map(|event| {
+                let mut wire = event.to_wire();
+                wire.project_id = Some(project.into());
+                wire
+            }).collect::<Vec<_>>()
+        };
+        cas_store::record_quality_event(&root, &turn("local", 1, None)).unwrap();
+        let peer = tempfile::tempdir().unwrap();
+        let replaced = turn("replaced", 10, None);
+        for event in [&turn("remote", 100, None), &replaced, &turn("replacement", 1_000, Some(replaced.id()))] {
+            cas_store::record_quality_event(peer.path(), event).unwrap();
+        }
+        let foreign = tempfile::tempdir().unwrap();
+        cas_store::record_quality_event(foreign.path(), &turn("foreign", 10_000, None)).unwrap();
+        let mut pulled = wires(&root, "acme/this");
+        pulled.extend(wires(peer.path(), "acme/this"));
+        pulled.extend(wires(peer.path(), "acme/this"));
+        pulled.extend(wires(foreign.path(), "acme/other"));
+        assert_eq!(cas_store::import_quality_events(&root, &pulled, "acme/this").unwrap(), (4, 0));
+
+        let window = (now - Duration::hours(1), now + Duration::hours(1));
+        let report = serde_json::to_value(super::super::window::build(&root, window.0, window.1).unwrap()).unwrap();
+        let s = &report["efficiency"]["time_sinks"];
+        let shipped = &s["tokens_per_shipped_fix"];
+        assert_eq!((&shipped["shipped_fixes"], &shipped["fixes_with_turns"]), (&json!(1), &json!(1)));
+        // Distinct powers of ten name the cohort: local + remote + replacement.
+        assert_eq!((&shipped["tokens"]["turns"], &shipped["tokens"]["input"]), (&json!(3), &json!(1_101)));
+        let cost = &s["model_cost"];
+        for view in [&cost["by_model"], &cost["shipped_fixes_by_model"], &cost["by_shipped_fix"][&fixed.id]] {
+            let spend = &view["claude/opus"];
+            assert_eq!((&spend["turns"], &spend["input"]), (&json!(3), &json!(1_101)));
+        }
+        assert_eq!(s["supervisor"]["unknown_actor_turns"], 1);
+        assert_eq!(s["synced_turns_outside_host_timing"], 2);
     }
 }

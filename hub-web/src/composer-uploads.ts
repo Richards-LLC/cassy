@@ -17,6 +17,7 @@ export class ComposerUploads {
 
   bind(root: ParentNode): void { this.root = root; this.paint(); }
   hasFiles(): boolean { return this.files.length > 0; }
+  fileIds(): string[] { return this.files.map(entry => entry.id); }
   add(files: File[]): void {
     if (this.sending) return;
     this.error = "";

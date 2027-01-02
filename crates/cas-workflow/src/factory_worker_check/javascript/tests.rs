@@ -471,7 +471,7 @@ fn playwright_helper_runs_through_its_importing_specs_gh2146() {
         Some(("playwright", vec![partial.into(), history.into(), summary.into(), pair.into()])));
     let command = widened::commands(Path::new("/cas"), &repo, &[helper.into()], &scopes, &Default::default());
     assert_eq!(command, [format!("cas factory worker-check --cas-root /cas -- playwright {helper}")]);
-    assert!(widened::valid(&widened::Proof { runner: "playwright".into(), scope: scopes[0].clone(), reason: String::new(), configs: Default::default() }));
+    assert!(widened::valid(&widened::Proof { runner: "playwright".into(), scope: scopes[0].clone(), reason: String::new(), configs: Default::default(), inherited: 0 }));
 
     // Park's receipt matcher (receipt_scope.rs reads it): a helper is covered
     // only when every importing spec ran at the tip under the config that
@@ -536,6 +536,34 @@ fn playwright_helper_runs_through_its_importing_specs_gh2146() {
     assert_eq!(widened::commands(Path::new("/cas"), &repo, &[runtime.into()], &scopes, &Default::default()),
         [format!("cas factory worker-check --cas-root /cas -- vitest related --run {runtime}")]);
     assert!(related_tests(&repo, "src/shared.ts").is_none());
+
+    // A test failing identically at the base and here is inherited, never passed
+    // (cas-6354956b). The replay checks out the base, so its runner is tracked.
+    let commit_broken = |broken: &str| {
+        std::fs::write(repo.join("broken.json"), broken).unwrap();
+        git(&["add", "-f", "broken.json", "node_modules/.bin/playwright"]);
+        git(&["commit", "--quiet", "-m", "broken"]);
+    };
+    commit_broken(r#"{"reads":"boom","b":"boom"}"#);
+    commit_broken(r#"{"reads":"boom","b":"boom","sums":"new"}"#);
+    exec(&["playwright", history]).unwrap();
+    exec(&["playwright", partial]).unwrap();
+    let error = exec(&["playwright", summary]).unwrap_err();
+    assert!(format!("{error:#}").contains("delivery failure"), "{error:#}");
+    let head = super::super::clean_head(&repo).unwrap();
+    let local = super::super::PassingTests::new(cas.path(), &repo, &head);
+    let peer = tempfile::tempdir().unwrap();
+    let portable = local.portable();
+    let synced = super::super::PassingTests::new(peer.path(), &repo, &head).with_synced(&portable);
+    for passing in [&local, &synced] {
+        let receipts = passing.receipts();
+        for (spec, totals) in [(history, "0 passed tests, 1 inherited failures"), (partial, "1 passed tests, 1 inherited failures")] {
+            assert!(receipts.iter().any(|receipt| receipt.starts_with(&format!("test: PASS {head}")) && receipt.contains(spec)
+                && receipt.contains(totals) && receipt.contains("WEB_BASE_ATTRIBUTION")), "{spec}: {receipts:#?}");
+            assert!(widened::missing(passing, &[Scope::File(spec.into())], &Default::default()).is_empty(), "{spec}");
+        }
+        assert_eq!(widened::missing(passing, &[Scope::File(summary.into())], &Default::default()), [Scope::File(summary.into())]);
+    }
 }
 
 /// GH #2200: a workflow change and the `node:test` CI guard that reads it
@@ -793,6 +821,10 @@ const startTime = new Date().toISOString(), result = { workerIndex: 0, parallelI
   stdout: [], stderr: [], retry: 0, startTime, annotations: [], attachments: [] };
 const test = { timeout: 30000, annotations: [], expectedStatus: 'passed', projectId: '', projectName: '',
   results: listing ? [] : [result], status: listing ? 'skipped' : 'expected' };
+// A `broken.json` beside the config maps a failing test's title to its error message.
+const brokenFile = path.join(path.dirname(config), 'broken.json'), broken = !listing && fs.existsSync(brokenFile) ? JSON.parse(fs.readFileSync(brokenFile, 'utf8')) : {};
+const failing = listed.flatMap(specsOf).filter((spec) => broken[spec.title]).length * repeats;
+const outcome = (title) => broken[title] ? { ...test, status: 'unexpected', results: [{ ...result, status: 'failed', errors: [{ message: broken[title] }] }] } : test;
 const specCount = listed.reduce((sum, file) => sum + specsOf(file).length, 0);
 // With a `.record-runs` marker beside the config, each executed test's title is appended once per repeat to `.ran`.
 if (!listing && fs.existsSync(path.join(path.dirname(config), '.record-runs')))
@@ -807,17 +839,17 @@ const report = {
     updateSnapshots: 'default', updateSourceMethod: 'patch', version: '1.65.1', workers, webServer: null },
   suites: listed.map((file, index) => {
     const relative = path.relative(root, file);
-    return { title: relative, file: relative, column: 0, line: 0, specs: specsOf(file).map((spec, n) => ({ title: spec.title, ok: true, tags: spec.tags.map((tag) => tag.slice(1)),
-      tests: Array(repeats).fill(test), id: `spec-${index}-${n}`, file: relative, line: spec.line, column: 1 })) };
+    return { title: relative, file: relative, column: 0, line: 0, specs: specsOf(file).map((spec, n) => ({ title: spec.title, ok: !broken[spec.title], tags: spec.tags.map((tag) => tag.slice(1)),
+      tests: Array(repeats).fill(outcome(spec.title)), id: `spec-${index}-${n}`, file: relative, line: spec.line, column: 1 })) };
   }),
   errors: listed.length ? [] : [{ message: noTests, stack: noTests }],
-  stats: { startTime, duration: 1, expected: listing ? 0 : specCount * repeats, skipped: listing ? specCount : 0, unexpected: 0, flaky: 0 },
+  stats: { startTime, duration: 1, expected: listing ? 0 : specCount * repeats - failing, skipped: listing ? specCount : 0, unexpected: failing, flaky: 0 },
 };
 if (listing && fs.existsSync(path.join(path.dirname(config), '.count-listings'))) fs.appendFileSync(path.join(path.dirname(config), '.listings'), `${config}\n`);
 // The JSON reporter writes to PLAYWRIGHT_JSON_OUTPUT_FILE when it is set and to stdout otherwise.
 if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) fs.writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify(report));
 else console.log(JSON.stringify(report));
-process.exit(listed.length ? 0 : 1);
+process.exit(listed.length && !failing ? 0 : 1);
 "#;
 
 /// GH #2294: Commander journeys import `test` from their local `./journey`
@@ -1967,7 +1999,7 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
         git(&["init", "--quiet"]);
         std::fs::write(repo.path().join(".gitignore"), "node_modules/\nsource-report.txt\ne2e/.results/\n").unwrap();
         std::fs::write(repo.path().join("package.json"), "{}").unwrap();
-        let file = "e2e/retry.spec.ts";
+        let file = if runner == "playwright" { "e2e/retry fails.spec.ts" } else { "e2e/retry.spec.ts" };
         std::fs::create_dir_all(repo.path().join("e2e")).unwrap();
         std::fs::write(repo.path().join(file), "test('fails', async () => { expect(1).toBe(2); });\n").unwrap();
         // A deterministic failure that writes a trace, as Playwright does.
@@ -1981,6 +2013,19 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
                 "apiKey":secret
             }]
         }]});
+        // Playwright 1.66.1's report of a timeout: the first error has no location.
+        let payload = if runner == "vitest" { payload } else { json!({"config":{"rootDir":repo.path().join("e2e")},"errors":[],"suites":[{
+            "title":"retry fails.spec.ts","file":"retry fails.spec.ts","line":0,"column":0,"specs":[{
+                "title":"fails","file":"retry fails.spec.ts","line":1,"column":1,"tests":[{
+                    "expectedStatus":"passed","projectId":"chromium","projectName":"chromium","status":"unexpected","results":[{
+                        "status":"timedOut","retry":0,"errors":[{"message":format!("timeout token={secret}")},
+                            {"message":secret,"location":{"file":repo.path().join(file),"line":1,"column":43}}],
+                        "attachments":[{"name":"trace","path":"OUT/retry-fails-chromium/trace.zip"},
+                            {"name":"error-context","path":"OUT/retry-fails-chromium/missing.md"}]
+                    }]
+                }]
+            }]
+        }]}) };
         std::fs::write(repo.path().join("failure.json"), payload.to_string()).unwrap();
         let script = if runner == "playwright" {
             let stale = repo.path().join("e2e/.results/journeys");
@@ -1990,7 +2035,8 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
                 receipts=${JOURNEY_RECEIPTS:-${JOURNEY_OUTPUT:-e2e/.results}/journeys}\n\
                 mkdir -p \"$receipts\" && (set -C; printf journeys > \"$receipts/receipt-owner.json\")\n\
                 mkdir -p \"$out/retry-fails-chromium\" && printf trace > \"$out/retry-fails-chromium/trace.zip\"\n\
-                printf '{\"errors\":[],\"suites\":[]}' > \"$PLAYWRIGHT_JSON_OUTPUT_FILE\"\nexit 1\n"
+                echo token=fixture-credential-7b09 >&2\n[ -e no-report ] && exit 1\n\
+                sed \"s|OUT|$out|g\" failure.json > \"$PLAYWRIGHT_JSON_OUTPUT_FILE\"\nexit 1\n"
         } else {
             "#!/bin/sh\nreport=; prev=\nfor arg in \"$@\"; do [ \"$prev\" = --outputFile ] && report=$arg; prev=$arg; done\n\
                 cp failure.json \"$report\"\nprintf '%s\\n' \"$report\" > source-report.txt\nexit 1\n"
@@ -2014,9 +2060,23 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
         assert_eq!(kept.len(), 1, "{message}");
         assert!(message.contains(&kept[0].display().to_string()), "{message}");
         if runner == "playwright" {
-            assert_eq!(std::fs::read(kept[0].join("playwright-output/retry-fails-chromium/trace.zip")).unwrap(), b"trace");
-            assert_eq!(std::fs::read(kept[0].join("playwright-output/journeys/receipt-owner.json")).unwrap(), b"journeys");
+            assert_eq!(std::fs::read(kept[0].join("playwright-output/0/retry-fails-chromium/trace.zip")).unwrap(), b"trace");
+            assert_eq!(std::fs::read(kept[0].join("playwright-output/0/journeys/receipt-owner.json")).unwrap(), b"journeys");
             assert_eq!(std::fs::read(repo.path().join("e2e/.results/journeys/receipt-owner.json")).unwrap(), b"desktop-light");
+            let replay = |cas_root: &Path| format!("Replay from the repository root, changes committed: \
+                cas factory worker-check --cas-root {} -- playwright 'e2e/retry fails.spec.ts'", cas_root.display());
+            let (kept, root) = (kept[0].display(), cas_root.path());
+            assert_eq!(message, format!("playwright stability failed: {file} :: fails\n\
+                Failed: [chromium] {file}:1:1, error at {file}:1:43\n\
+                Trace: {kept}/playwright-output/0/retry-fails-chromium/trace.zip\n\
+                Full report: {kept}/report-0.json\n{}", replay(root)));
+            // A setup failure writes no report and no trace: its raw output stays in the log it names.
+            std::fs::write(repo.path().join("no-report"), "").unwrap();
+            let message = format!("{:#}", execute_tests(root, repo.path(), &head, runner, None, &[id(file, "fails")], None, &[]).unwrap_err());
+            let log = message.lines().find_map(|line| line.strip_prefix("Run log: ")).expect(&message);
+            assert!(std::fs::read_to_string(log).unwrap().contains(secret));
+            assert!(message.contains("No trace or error context was recorded.") && message.ends_with(&replay(root)), "{message}");
+            assert!(!message.contains(secret) && !message.contains("Full report"), "{message}");
         } else {
             let temporary = std::fs::read_to_string(repo.path().join("source-report.txt")).unwrap();
             assert!(!Path::new(temporary.trim()).exists());
@@ -2032,6 +2092,7 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
 
 /// GH #2304: a passing capped journey run printed its stability PASS and then
 /// deleted the frames and traces it wrote, so no QA ledger could cite them.
+/// cas-c00b4764: each launch clears its `--output`, so a second spec erased the first's.
 #[cfg(unix)]
 #[test]
 fn passing_playwright_captures_outlive_worker_check_gh2304() {
@@ -2054,8 +2115,12 @@ fn passing_playwright_captures_outlive_worker_check_gh2304() {
     git(&["init", "--quiet"]);
     write("package.json", "{}");
     write("playwright.config.js", "module.exports = { testDir: 'e2e' };");
-    write("e2e/journey.spec.ts", "import { test } from '@playwright/test';\ntest('captures', async () => {});\n");
-    // The passing stand-in writes a frame and a trace under `--output`, as a journey project does.
+    let specs = ["first.spec.ts", "second.spec.ts"];
+    for spec in specs {
+        write(&format!("e2e/{spec}"), "import { test } from '@playwright/test';\ntest('captures', async () => {});\n");
+    }
+    // The passing stand-in clears `--output`, as each Playwright launch does, then writes
+    // a trace and a frame naming its spec (the last argument) there, as a journey project does.
     let scratch = tempfile::tempdir().unwrap();
     let stand_in = scratch.path().join("stand-in.js");
     std::fs::write(&stand_in, STAND_IN_PLAYWRIGHT).unwrap();
@@ -2063,7 +2128,7 @@ fn passing_playwright_captures_outlive_worker_check_gh2304() {
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::write(&bin, format!(
         "#!/bin/sh\nout=; prev=\nfor arg in \"$@\"; do [ \"$prev\" = --output ] && out=$arg; prev=$arg; done\n\
-             [ -n \"$out\" ] && mkdir -p \"$out/captures-chromium\" && printf frame > \"$out/captures-chromium/frame.png\" && printf trace > \"$out/captures-chromium/trace.zip\"\n\
+             [ -n \"$out\" ] && rm -rf \"$out\" && mkdir -p \"$out/captures-chromium\" && printf %s \"$prev\" > \"$out/captures-chromium/frame.png\" && printf trace > \"$out/captures-chromium/trace.zip\"\n\
              exec node {} \"$@\"\n", stand_in.display())).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     write(".gitignore", "node_modules/\n");
@@ -2074,11 +2139,18 @@ fn passing_playwright_captures_outlive_worker_check_gh2304() {
     let artifacts = tempfile::tempdir().unwrap();
     std::fs::write(cas_root.path().join("config.toml"), format!("[factory]\nartifacts_root = {:?}\n", artifacts.path().display().to_string())).unwrap();
 
-    execute_tests(cas_root.path(), repo.path(), &head, "playwright", None, &[id("e2e/journey.spec.ts", "captures")], None, &[]).unwrap();
+    execute_tests(cas_root.path(), repo.path(), &head, "playwright", None, &specs.map(|spec| id(&format!("e2e/{spec}"), "captures")), None, &[]).unwrap();
     let kept: Vec<PathBuf> = walkdir::WalkDir::new(artifacts.path()).into_iter().filter_map(Result::ok)
-        .filter(|entry| entry.file_name() == "frame.png").map(|entry| entry.into_path()).collect();
+        .filter(|entry| entry.file_name() == "report-0.json").map(|entry| entry.path().parent().unwrap().to_path_buf()).collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
-    assert_eq!(std::fs::read(kept[0].with_file_name("trace.zip")).unwrap(), b"trace");
+    for (index, spec) in specs.iter().enumerate() {
+        let report: Value = serde_json::from_slice(&std::fs::read(kept[0].join(format!("report-{index}.json"))).unwrap()).unwrap();
+        assert_eq!(report["suites"][0]["file"], *spec);
+        let captures = kept[0].join(format!("playwright-output/{index}/captures-chromium"));
+        let frame = std::fs::read_to_string(captures.join("frame.png")).unwrap();
+        assert!(frame.ends_with(&regex::escape(spec)), "{frame}");
+        assert_eq!(std::fs::read(captures.join("trace.zip")).unwrap(), b"trace");
+    }
     // Contained: nothing leaked into the checkout.
     assert_eq!(git(&["status", "--porcelain"]), "");
 }

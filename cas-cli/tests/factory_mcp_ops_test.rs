@@ -2076,13 +2076,15 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
         format!("{repair} refused — CLASS_AUDIT_REQUIRED"), format!("{held} held — status: task is blocked"),
         format!("{owned} already assigned to alpha"), format!("{pending} already queued"),
         format!("{gated} held — {a}: requires-start"), format!("{tail} already queued"),
-        format!("{a} queued "), format!("{b} queued "), "lane=standard".into(),
+        format!("{a} queued, not started: "), format!("{b} queued, not started: "), "lane=standard".into(),
     ] {
         assert!(text.contains(&expected), "missing {expected} in {text}");
     }
     assert!(!text.contains(&unrelated));
     let rows = env.spawn_queue().peek(10).unwrap();
     assert_eq!(rows.len(), 4, "{text}");
+    let status = get_text(&env.service.factory(Parameters(coord_req("worker_status"))).await.unwrap());
+    assert!(status.contains("Queued or starting launches: 4"), "{status}");
     let ids = [&a, &b, &c, &d];
     for id in ids {
         let row = rows.iter().find(|row| row.task_id.as_ref() == Some(id)).unwrap();

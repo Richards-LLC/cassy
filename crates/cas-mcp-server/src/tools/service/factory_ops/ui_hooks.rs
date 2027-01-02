@@ -44,6 +44,7 @@ pub trait FactoryOpsUiHooks: std::any::Any + Send + Sync {
         repo: &Path,
         task: Option<&str>,
         branch: Option<&str>,
+        verify_origin: bool,
     ) -> Result<Option<String>, String>;
     fn enqueue_context_resume_brief(
         &self,
@@ -152,8 +153,9 @@ impl Application {
         repo: &Path,
         task: Option<&str>,
         branch: Option<&str>,
+        verify_origin: bool,
     ) -> Result<Option<String>, String> {
-        host().preflight_spawn_base(root, repo, task, branch)
+        host().preflight_spawn_base(root, repo, task, branch, verify_origin)
     }
 
     pub fn enqueue_context_resume_brief(

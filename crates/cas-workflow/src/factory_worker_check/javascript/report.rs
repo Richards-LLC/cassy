@@ -94,9 +94,10 @@ pub(super) fn validate_declared_discovery(
 }
 
 /// Playwright exits 1 and reports "No tests found" when a selection matches none.
+/// A spec that fails to load reports that line too, after its own error: a failure.
 pub(super) fn playwright_found_no_tests(report: &Value) -> bool {
-    report.get("errors").and_then(Value::as_array).is_some_and(|errors| errors.iter()
-        .any(|error| error.get("message").and_then(Value::as_str).is_some_and(|message| message.contains("No tests found"))))
+    report.get("errors").and_then(Value::as_array).is_some_and(|errors| !errors.is_empty() && errors.iter()
+        .all(|error| error.get("message").and_then(Value::as_str).is_some_and(|message| message.contains("No tests found"))))
 }
 
 /// A run that executed nothing is a zero-test selection only when the runner
@@ -382,7 +383,10 @@ pub(super) fn validate_report_with_inherited(
         bail!(crate::gates::tag("G-61", format!("{runner} ran {} outside the required specs", ran.path)));
     }
     // Jest/Vitest count executed rows, not distinct names (GH #2166, #2246).
-    Ok((if runner == "playwright" { results.len() } else { results.values().sum() }, inactive))
+    // A Playwright test that failed in any project did not pass.
+    Ok((if runner == "playwright" {
+        results.keys().filter(|ran| !inherited.iter().any(|(failed, _)| failed == *ran)).count()
+    } else { results.values().sum() }, inactive))
 }
 
 fn report_path(repo: &Path, path: &str) -> Result<String> {
@@ -439,6 +443,55 @@ pub(super) fn walk_playwright_specs<'a>(
         }
     }
     Ok(())
+}
+
+/// Where a failed Playwright report points: never its messages, which can
+/// carry page text, process logs or credentials.
+#[derive(Default)]
+pub(super) struct PlaywrightFailure {
+    /// The failing test's spec file; `None` when no test failed.
+    pub(super) spec: Option<String>,
+    pub(super) location: Option<String>,
+    /// Labelled attachments that exist on disk.
+    pub(super) evidence: Vec<(&'static str, String)>,
+}
+
+/// The first failing test outside `inherited`, else the first runner error.
+pub(super) fn playwright_failure(repo: &Path, report: &Value, inherited: &BTreeSet<(Identity, String)>) -> PlaywrightFailure {
+    let place = |location: &Value| -> Option<String> {
+        let path = report_path(repo, location["file"].as_str()?).ok()?;
+        Some(format!("{path}:{}:{}", location["line"].as_u64()?, location["column"].as_u64()?))
+    };
+    let root = playwright_report_root(repo, report);
+    let mut found: Option<PlaywrightFailure> = None;
+    let _ = walk_playwright_specs(&report["suites"], &[], &mut |names, spec| {
+        let id = playwright_spec_identity(repo, root, names, spec)?;
+        for test in spec["tests"].as_array().into_iter().flatten() {
+            let project = test.get("projectId").or_else(|| test.get("projectName")).and_then(Value::as_str).unwrap_or_default();
+            if found.is_some() || test["status"] != "unexpected" || inherited.contains(&(id.clone(), project.to_string())) { continue; }
+            let result = test["results"].as_array().and_then(|results| results.last()).unwrap_or(&Value::Null);
+            // A timeout's first error has no location; a later one does.
+            let error = result["errors"].as_array().into_iter().flatten().map(|error| &error["location"])
+                .chain([&result["errorLocation"], &result["error"]["location"]]).find_map(place);
+            let project: String = test["projectName"].as_str().unwrap_or(project).chars().filter(|ch| !ch.is_control()).take(80).collect();
+            let project = if project.is_empty() { project } else { format!("[{project}] ") };
+            let error = error.map(|error| format!(", error at {error}")).unwrap_or_default();
+            found = Some(PlaywrightFailure {
+                location: Some(format!("{project}{}:{}:{}{error}", id.path, spec["line"].as_u64().unwrap_or(1), spec["column"].as_u64().unwrap_or(1))),
+                spec: Some(id.path.clone()),
+                evidence: [("error-context", "Error context"), ("trace", "Trace")].into_iter().filter_map(|(name, label)| {
+                    let path = result["attachments"].as_array()?.iter().find(|attachment| attachment["name"] == name)?["path"].as_str()?;
+                    Path::new(path).is_file().then(|| (label, path.to_string()))
+                }).collect(),
+            });
+        }
+        Ok(())
+    });
+    found.unwrap_or_else(|| PlaywrightFailure {
+        location: report["errors"].as_array().into_iter().flatten().find_map(|error| place(&error["location"]))
+            .map(|location| format!("outside any test, error at {location}")),
+        ..PlaywrightFailure::default()
+    })
 }
 
 fn playwright_results(

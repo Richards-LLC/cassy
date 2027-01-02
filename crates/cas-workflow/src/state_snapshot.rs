@@ -478,6 +478,90 @@ fn clear_refusals(path: &Path, ids: &[String]) -> anyhow::Result<()> {
     update_map(path, |refused: &mut BTreeMap<String, String>| refused.retain(|id, _| !ids.contains(id)))
 }
 
+/// Refusals about the branch a worker would be cut from. The daemon raises them
+/// while provisioning; the enqueue check can repeat them without a launch.
+const BASE_REFUSALS: [&str; 9] = [
+    "SPAWN BASE ", "SPAWN_TARGET_STALE", "EPIC BASE ", "EPIC BRANCH ", "epic branch ",
+    "spawn refused:", "Repository has no commits", "spawn base '", "previously published '",
+];
+
+/// Key for the newest request ID an operator cleared; no refusal is this text.
+const CLEARED_THROUGH: &str = "";
+
+/// The refusal itself. The daemon stores it after the worker, project and CAS
+/// paths: `resolving spawn context for '<worker>' (...): <refusal>; <cleanup>`.
+fn base_refusal(text: &str) -> Option<&str> {
+    BASE_REFUSALS.iter()
+        .flat_map(|prefix| text.match_indices(prefix).map(|(at, _)| at))
+        .filter(|at| *at == 0 || text[..*at].ends_with(": "))
+        .min()
+        .map(|at| &text[at..])
+}
+
+pub fn is_base_refusal(text: &str) -> bool {
+    base_refusal(text).is_some()
+}
+
+/// Git errors, commits and counts vary between identical base refusals, so the
+/// cause is the text before them. Any other refusal must match exactly.
+fn refusal_cause(text: &str) -> &str {
+    let Some(text) = base_refusal(text) else { return text };
+    let end = [" failed", " because ", " (", ";", "\n"].iter().filter_map(|mark| text.find(mark)).min();
+    &text[..end.unwrap_or(text.len())]
+}
+
+fn refusal_history_path(root: &Path, session: &str) -> anyhow::Result<PathBuf> {
+    Ok(approved_path(root, session)?.with_extension("refusals"))
+}
+
+/// Base refusals the daemon recorded after the operator last cleared them.
+fn provisioning_refusals(root: &Path, session: &str, cleared: i64) -> anyhow::Result<BTreeMap<String, i64>> {
+    let mut causes = BTreeMap::new();
+    for row in store::open_spawn_queue_store(root)?.recent_spawn_lifecycle(session, 200)? {
+        if row.id > cleared
+            && row.state == cas_store::SpawnLifecycleState::Failed
+            && let Some(detail) = row.detail.filter(|detail| is_base_refusal(detail))
+        {
+            *causes.entry(refusal_cause(&detail).to_owned()).or_default() += 1;
+        }
+    }
+    Ok(causes)
+}
+
+/// Whether provisioning refused one base twice, so the next request must prove
+/// its own base is usable before it is queued.
+pub fn base_refused_twice(root: &Path, session: &str) -> anyhow::Result<bool> {
+    let history: BTreeMap<String, i64> = match fs::read_to_string(refusal_history_path(root, session)?) {
+        Ok(text) => serde_json::from_str(&text)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let cleared = history.get(CLEARED_THROUGH).copied().unwrap_or(0);
+    Ok(provisioning_refusals(root, session, cleared)?.values().any(|times| *times >= 2))
+}
+
+/// Count a refused request, returning how often this session met its cause.
+pub fn note_refusal(root: &Path, session: &str, reason: &str) -> anyhow::Result<i64> {
+    let cause = refusal_cause(reason);
+    let (refused, cleared) = update_map(&refusal_history_path(root, session)?, |history: &mut BTreeMap<String, i64>| {
+        let times = history.entry(cause.to_owned()).or_default();
+        *times += 1;
+        (*times, history.get(CLEARED_THROUGH).copied().unwrap_or(0))
+    })?;
+    let provisioned = provisioning_refusals(root, session, cleared)?;
+    Ok(refused + provisioned.get(cause).copied().unwrap_or(0))
+}
+
+/// The operator chose to try again: forget every refusal so far.
+pub fn clear_refusal_history(root: &Path, session: &str) -> anyhow::Result<()> {
+    let newest = store::open_spawn_queue_store(root)?
+        .recent_spawn_lifecycle(session, 1)?.first().map_or(0, |row| row.id);
+    update_map(&refusal_history_path(root, session)?, |history: &mut BTreeMap<String, i64>| {
+        history.clear();
+        history.insert(CLEARED_THROUGH.to_owned(), newest);
+    })
+}
+
 /// Requested starts that produced no worker: refused, or queued and then failed.
 fn failed_starts(root: &Path, session: &str, tasks: &[Task]) -> anyhow::Result<Vec<(String, String)>> {
     let waiting = |id: &str| {

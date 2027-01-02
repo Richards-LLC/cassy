@@ -49,13 +49,16 @@ async fn refusals_overrides_and_false_positives_body() {
     facts::record_refusal(&store, Some("cas-1"), &tag(code, "REFUSED")).unwrap();
     facts::record_refusal(&store, Some("cas-1"), "a refusal without a code").unwrap();
     facts::record_refusal(&store, Some("cas-1"), &tag(code, "REFUSED again")).unwrap();
+    // A demoted guard's later warning is neither a refusal nor what the override answers.
+    facts::record_allowed(&store, &["H-05"], Some("cas-1"), "worker", "claude", "[H-05] warned").unwrap();
     assert_eq!(facts::record_override(&store, "cas-1", "reviewed-drop: abc").unwrap(), vec![code]);
     facts::record_false_positive(&store, code, Some("cas-1"), "fixture was right").unwrap();
     assert!(facts::record_false_positive(&store, "G-999", None, "x").is_err());
 
     let counts = facts::summarize(&store, before).unwrap();
-    assert_eq!(counts[code], facts::Counts { refused: 2, overridden: 1, false_positive: 1, shadowed: 0 });
+    assert_eq!(counts[code], facts::Counts { refused: 2, allowed: 0, overridden: 1, false_positive: 1, shadowed: 0 });
     assert_eq!(counts[UNCODED].refused, 1);
+    assert_eq!(counts["H-05"], facts::Counts { allowed: 1, ..Default::default() });
 
     // Replay the denied CLI command through its parser, handler and existing
     // shared refusal observer; the authority refusal must count exactly once.
@@ -78,7 +81,7 @@ async fn refusals_overrides_and_false_positives_body() {
     use cas_types::{Agent, AgentRole, Task, TaskStatus, Priority};
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_MODE", "1");
-    std::fs::write(dir.path().join("config.toml"), "[verification]\nenabled=true\n[qa]\nmode='per_task'\n").unwrap();
+    std::fs::write(dir.path().join("config.toml"), "[verification]\nenabled=true\nadvisory_only=false\n[qa]\nmode='per_task'\n").unwrap();
     crate::store::open_store(dir.path()).unwrap().init().unwrap();
     crate::store::open_rule_store(dir.path()).unwrap().init().unwrap();
     crate::store::open_skill_store(dir.path()).unwrap().init().unwrap();
@@ -146,7 +149,7 @@ async fn refusals_overrides_and_false_positives_body() {
     // handler-drain signal, including its observer, rather than polling facts.
     work.wait_idle().await;
     assert_eq!(facts::summarize(&store, before).unwrap().get("G-68"),
-        Some(&facts::Counts { refused: 1, overridden: 1, false_positive: 0, shadowed: 0 }), "{response:?}; {:?}", tasks.get(&task.id).unwrap().notes);
+        Some(&facts::Counts { refused: 1, allowed: 0, overridden: 1, false_positive: 0, shadowed: 0 }), "{response:?}; {:?}", tasks.get(&task.id).unwrap().notes);
     let db = rusqlite::Connection::open(dir.path().join("cas.db")).unwrap();
     let recovered = |id: &str| db.query_row("SELECT count(*) FROM efficiency_observations WHERE kind='refusal_recovered' AND observation_key=?1",
         [id], |row| row.get::<_,i64>(0)).unwrap();
@@ -175,18 +178,18 @@ async fn refusals_overrides_and_false_positives_body() {
     let output = crate::cli::hook::process_hook_input("PreToolUse", Ok(input.clone()), false).unwrap();
     assert!(facts::hook_denial(&output).is_none());
     assert_eq!(facts::summarize(&store, before).unwrap().get("H-07"),
-        Some(&facts::Counts { refused: 0, overridden: 1, false_positive: 0, shadowed: 0 }));
+        Some(&facts::Counts { refused: 0, allowed: 0, overridden: 1, false_positive: 0, shadowed: 0 }));
     // Task notes are append-preserving; use a fresh epic with no approval.
     epic.id = "cas-publication-held".into();
     epic.notes.clear();
     tasks.add(&epic).unwrap();
     let mut input: serde_json::Value = serde_json::from_str(&input).unwrap();
     input["tool_input"]["epic_id"] = serde_json::json!(epic.id);
-    // H-07 is demoted: the call proceeds and its refusal is still one counted fact.
+    // H-07 is demoted: the call proceeds and counts as one allowed warning.
     let output = crate::cli::hook::process_hook_input("PreToolUse", Ok(input.to_string()), false).unwrap();
     assert!(facts::hook_denial(&output).is_none());
     assert_eq!(facts::summarize(&store, before).unwrap().get("H-07"),
-        Some(&facts::Counts { refused: 1, overridden: 1, false_positive: 0, shadowed: 0 }));
+        Some(&facts::Counts { refused: 0, allowed: 1, overridden: 1, false_positive: 0, shadowed: 0 }));
 
     // The shared observer distinguishes a tagged accepted override from a
     // successful read quoting the same code.
@@ -200,7 +203,7 @@ async fn refusals_overrides_and_false_positives_body() {
         override_tag("G-108", override_tag("G-108", tag("G-108", "accepted"))))]));
     facts::observe_tool_result(dir.path(), None, &override_reply);
     assert_eq!(facts::summarize(&store, before).unwrap()["G-108"],
-        facts::Counts { refused: 0, overridden: 1, false_positive: 0, shadowed: 0 });
+        facts::Counts { refused: 0, allowed: 0, overridden: 1, false_positive: 0, shadowed: 0 });
 
     // Capture only the executable boundary, then dispatch its exact argv through
     // the real CLI parser/handler, so the test needs no separately built cas binary.

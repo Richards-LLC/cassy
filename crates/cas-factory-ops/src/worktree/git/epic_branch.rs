@@ -460,6 +460,32 @@ impl GitOperations {
         )
     }
 
+    /// The checkouts that have `branch` out, all free of tracked changes. Moving
+    /// the branch would strand those edits, so a dirty checkout refuses.
+    pub fn advanceable_checkouts(&self, branch: &str) -> Result<Vec<super::WorktreeInfo>, String> {
+        let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+        let branch_label = Self::visible_git_label(branch);
+        let checkouts: Vec<_> = self
+            .list_worktrees()
+            .map_err(|error| format!("could not inventory checkouts for '{branch_label}': {error}"))?
+            .into_iter()
+            .filter(|checkout| checkout.branch.as_deref() == Some(branch))
+            .collect();
+        for checkout in &checkouts {
+            let dirty = self.classify_dirty_status(&checkout.path).map_err(|error| {
+                format!("could not inspect checkout {} of '{branch_label}': {error}", checkout.path.display())
+            })?;
+            if dirty.is_blocked() {
+                return Err(format!(
+                    "'{branch_label}' is checked out with tracked changes at {} ({})",
+                    checkout.path.display(),
+                    dirty.describe_blocking()
+                ));
+            }
+        }
+        Ok(checkouts)
+    }
+
     /// Move only an ancestor ref, protecting every checkout that holds it.
     /// The expected old SHA prevents a concurrent writer from being overwritten.
     pub fn advance_local_branch(
@@ -478,23 +504,7 @@ impl GitOperations {
         if !ancestry.status.success() {
             return Err(format!("'{branch_label}' is not eligible for fast-forward"));
         }
-        let checkouts = self.list_worktrees().map_err(|error| error.to_string())?;
-        let checkouts: Vec<_> = checkouts
-            .into_iter()
-            .filter(|checkout| checkout.branch.as_deref() == Some(branch))
-            .collect();
-        for checkout in &checkouts {
-            let dirty = self
-                .classify_dirty_status(&checkout.path)
-                .map_err(|error| error.to_string())?;
-            if dirty.is_blocked() {
-                return Err(format!(
-                    "'{branch_label}' is checked out with tracked changes at {} ({})",
-                    checkout.path.display(),
-                    dirty.describe_blocking()
-                ));
-            }
-        }
+        let checkouts = self.advanceable_checkouts(branch)?;
         let update = Command::new("git")
             .args(["update-ref", &format!("refs/heads/{branch}"), to, from])
             .current_dir(&self.repo_root)

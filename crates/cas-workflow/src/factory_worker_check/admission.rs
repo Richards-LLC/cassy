@@ -46,6 +46,11 @@ impl Drop for QueuedRun {
     }
 }
 
+/// The detached run this thread produces, when it may queue.
+pub(super) fn queued_run() -> Option<String> {
+    QUEUED_RUN.with(|queued| queued.borrow().as_ref().map(|(_, run)| run.clone()))
+}
+
 /// Retry `attempt` while it refuses for capacity and a queued run's worker is
 /// still there to receive its completion. Each refusal refreshes the durable
 /// capacity wait, which keeps the run's priority position and escalation.
@@ -93,6 +98,11 @@ impl std::error::Error for CapacityRefusal {}
 /// hold a credential: provider keys are only ever scrubbed, and a database
 /// URL must be password-free. A value repeats only what its caller passed.
 pub(super) fn queue_command(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> String {
+    format!("mkdir -p target && {} > target/worker-check.log 2>&1", check_command(cas_root, args, isolated_test_env, test_env, true))
+}
+
+/// This capped command as a shell line, every word quoted for `sh`.
+pub(super) fn check_command(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String], detach: bool) -> String {
     let quote = |arg: &str| if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_@.+/=:,-".contains(&byte)) {
         arg.to_owned()
     } else {
@@ -106,7 +116,8 @@ pub(super) fn queue_command(cas_root: &Path, args: &[String], isolated_test_env:
         options.push_str(&format!(" --test-env {}", quote(spec)));
     }
     let words = args.iter().map(|arg| quote(arg)).collect::<Vec<_>>().join(" ");
-    format!("mkdir -p target && cas factory worker-check --cas-root {}{options} --detach -- {words} > target/worker-check.log 2>&1",
+    let detach = if detach { " --detach" } else { "" };
+    format!("cas factory worker-check --cas-root {}{options}{detach} -- {words}",
         quote(&cas_root.display().to_string()))
 }
 

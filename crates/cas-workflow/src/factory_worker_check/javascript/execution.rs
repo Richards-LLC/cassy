@@ -14,7 +14,7 @@ use super::super::{
 };
 use super::discovery::{declared_sites, select_changed_tests, source_rows};
 use super::report::{
-    Exit, playwright_found_no_tests, playwright_report_root, playwright_spec_identity,
+    Exit, playwright_failure, playwright_found_no_tests, playwright_report_root, playwright_spec_identity,
     validate_declared_discovery, validate_report_with_inherited, verify_run, walk_playwright_specs,
 };
 use super::{
@@ -243,6 +243,9 @@ fn execute_selection(
     let mut count = 0;
     let mut inactive = BTreeSet::new();
     let mut attribution_notes = Vec::new();
+    let mut inherited_failures = BTreeSet::new();
+    let mut inherited_rows = BTreeSet::new();
+    let mut attempt = None;
     // GH #2172: a Playwright run writes its reports under the task's artifact
     // directory; a failure keeps them so the traces it printed stay readable,
     // and (GH #2304) a pass keeps the captures it wrote.
@@ -254,7 +257,8 @@ fn execute_selection(
         tempfile::tempdir()?
     };
     let outcome = (|| -> Result<()> {
-    for (path, selected) in by_file {
+    for (index, (path, selected)) in by_file.into_iter().enumerate() {
+        attempt = None;
         // One config path: the caller's own `--config` wins over the
         // discovered runner config (cas-1468); never pass both.
         let (package, discovered) = if let Some((worker_check::widened::Scope::Package(directory), _, _)) = widened {
@@ -294,7 +298,8 @@ fn execute_selection(
             if runner != "playwright" {
                 bail!("declared stability identities require native Playwright discovery");
             }
-            let report = reports.path().join("discovery.json");
+            let (report, log) = (reports.path().join("discovery.json"), reports.path().join("discovery.log"));
+            attempt = Some(Attempt { path, config: used_config.clone(), report: report.clone(), log: log.clone() });
             let mut command = Command::new(&executable);
             command
                 .envs(environment.iter().copied())
@@ -305,7 +310,7 @@ fn execute_selection(
                 .args(["--list", "--reporter=json"])
                 .arg(regex::escape(&repo.join(path).to_string_lossy()))
                 .env("PLAYWRIGHT_JSON_OUTPUT_FILE", &report);
-            if !run_scoped_javascript(command, high, &reports.path().join("discovery-scope"))?.success() {
+            if !run_scoped_javascript(command, high, &reports.path().join("discovery-scope"), Some(&log))?.success() {
                 bail!("Playwright native discovery failed for {path}");
             }
             let report = serde_json::from_slice(
@@ -326,8 +331,16 @@ fn execute_selection(
             format!("^(?:{pattern})$")
         };
         let selected: Vec<_> = selected.into_iter().cloned().collect();
+        // Playwright prints raw errors and process logs beside its JSON report:
+        // they stay in this file, and a failure names it.
+        let log = (runner == "playwright").then(|| reports.path().join(format!("report-{index}.log")));
+        if let Some(log) = &log {
+            attempt = Some(Attempt { path, config: used_config.clone(), report: log.with_extension("json"), log: log.clone() });
+        }
         let run = |iteration| -> Result<(Exit, Value)> {
-            let report = reports.path().join(format!("report-{iteration}.json"));
+            // Each spec is its own Playwright launch, and a launch clears its
+            // `--output`: a shared path keeps only the last spec's evidence.
+            let report = reports.path().join(format!("report-{}.json", if runner == "playwright" { index } else { iteration }));
             if runner == "vitest" {
                 match std::fs::remove_file(&report) {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -374,7 +387,7 @@ fn execute_selection(
                         .arg(&report);
                 }
                 "playwright" => {
-                    let output = reports.path().join("playwright-output");
+                    let output = reports.path().join("playwright-output").join(index.to_string());
                     command
                         .arg("test")
                         .args(&config)
@@ -423,7 +436,7 @@ fn execute_selection(
                 else { command.arg(&file); }
             }
             let marker = reports.path().join(format!("scope-{iteration}"));
-            let status = run_scoped_javascript(command, high, &marker)?;
+            let status = run_scoped_javascript(command, high, &marker, log.as_deref())?;
             let success = status.success();
             let read_report = || -> Result<Value> {
                 let bytes = std::fs::read(&report).with_context(|| {
@@ -452,10 +465,15 @@ fn execute_selection(
                         bail!(ZeroTests::new(format!("{runner} executed zero tests")));
                     }
                 }
-                let (inherited, note) = web_attribution::attribute(cas_root, repo, head, &package,
-                    &executable, &config, &report, &environment, high)
-                    .map_err(|error| anyhow::anyhow!(crate::gates::tag("G-61", format!("{error:#}"))))?;
-                attribution_notes.push(note);
+                if report["errors"].as_array().is_some_and(|errors| !errors.is_empty()) {
+                    bail!("playwright reported an error outside any test for {path}, which base attribution cannot inherit");
+                }
+                let mut inherited = BTreeSet::new();
+                let note = web_attribution::attribute(cas_root, repo, head, &package,
+                    &executable, &config, &report, &environment, high, &mut inherited);
+                inherited_rows.extend(inherited.iter().cloned());
+                attribution_notes.push(note.map_err(|error| anyhow::anyhow!(crate::gates::tag("G-61", format!("{error:#}"))))?);
+                inherited_failures.extend(inherited.iter().map(|(test, _)| test.clone()));
                 inherited
             };
             validate_report_with_inherited(runner, repo, &report, &selected, 1, &inherited, None,
@@ -476,6 +494,7 @@ fn execute_selection(
             covered.insert(path.to_string(), (relative.to_string(), selected.len() as u64));
         }
     }
+    attempt = None;
     if !tests.is_empty() && tests.iter().all(|test| inactive.contains(test)) {
         bail!(crate::gates::tag("G-61", format!(
             "{runner} executed zero tests: every changed test is environment-gated and its registration condition skipped it ({}); set the environment that condition reads and rerun worker-check to prove them",
@@ -504,10 +523,10 @@ fn execute_selection(
         }
         // The failure stays first; the kept directory follows it.
         let kept = reports.keep();
-        return Err(anyhow::anyhow!(
-            "{error:#}\nFailed Playwright evidence (traces, error contexts, JSON reports) is kept at {}.",
-            kept.display()
-        ));
+        return Err(match attempt {
+            Some(attempt) => anyhow::anyhow!("{error:#}\n{}", attempt.guide(cas_root, repo, &inherited_rows, test_env)),
+            None => anyhow::anyhow!("{error:#}\nPlaywright evidence is kept at {}.", kept.display()),
+        });
     }
     if worker_check::clean_head(repo)? != head {
         bail!("repository changed during JavaScript stability run");
@@ -523,18 +542,57 @@ fn execute_selection(
         inactive: inactive.into_iter().collect(),
     };
     if let Some((scope, _, cause)) = widened {
-        worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof { runner: runner.into(), scope: scope.clone(), reason: format!("widened:{cause} {}", attribution_notes.join("; ")), configs }, count as u64)?;
-        println!("widened: PASS {head} {scope:?} {count} passed tests; passes=1");
+        let proof = worker_check::widened::Proof { runner: runner.into(), scope: scope.clone(), reason: format!("widened:{cause} {}", attribution_notes.join("; ")), configs,
+            inherited: inherited_failures.len() as u64 };
+        let totals = proof.totals(count as u64);
+        worker_check::widened::record(cas_root, repo, head, proof, count as u64)?;
+        println!("widened: PASS {head} {scope:?} {totals}; passes=1");
     } else {
         worker_check::stability::record(cas_root, repo, head, proof.clone())?;
         for (spec, (config, count)) in covered {
             worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof {
                 runner: runner.into(), scope: worker_check::widened::Scope::File(spec.clone()),
-                reason: "stability:every test of the spec".into(), configs: BTreeMap::from([(spec, config)]),
+                reason: "stability:every test of the spec".into(), configs: BTreeMap::from([(spec, config)]), inherited: 0,
             }, count)?;
         }
     }
     Ok(proof)
+}
+
+/// One Playwright launch, for the guide its failure prints.
+struct Attempt<'a> {
+    path: &'a str,
+    config: Option<PathBuf>,
+    report: PathBuf,
+    log: PathBuf,
+}
+
+impl Attempt<'_> {
+    /// Where the launch failed, the files that show why and a replay of that
+    /// spec alone. Bounded: no error text, page content or process output.
+    fn guide(&self, cas_root: &Path, repo: &Path, inherited: &BTreeSet<(Identity, String)>, test_env: &[String]) -> String {
+        let report = std::fs::read(&self.report).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let failure = report.as_ref().map(|report| playwright_failure(repo, report, inherited)).unwrap_or_default();
+        let mut lines: Vec<String> = failure.location.iter().map(|location| format!("Failed: {location}")).collect();
+        lines.extend(failure.evidence.iter().map(|(label, path)| format!("{label}: {path}")));
+        if failure.evidence.is_empty() {
+            lines.push("No trace or error context was recorded.".into());
+            if self.log.is_file() { lines.push(format!("Run log: {}", self.log.display())); }
+        }
+        if report.is_some() { lines.push(format!("Full report: {}", self.report.display())); }
+        // A package run names its manifest; its failing spec is the narrower replay.
+        let spec = if super::package_manifest(self.path) { failure.spec.as_deref().unwrap_or(self.path) } else { self.path };
+        let mut args = vec!["playwright".to_string()];
+        if let Some(config) = self.config.as_deref().and_then(|config| config.strip_prefix(repo).ok()).and_then(Path::to_str) {
+            args.extend(["--config".into(), config.into()]);
+        }
+        args.push(spec.into());
+        if invocation(&args).is_some() {
+            lines.push(format!("Replay from the repository root, changes committed: {}",
+                worker_check::check_command(cas_root, &args, None, test_env, false)));
+        }
+        lines.join("\n")
+    }
 }
 
 /// Copy only the report protocol payload; temporary scope files stay private
@@ -594,7 +652,8 @@ fn javascript_reports_parent(cas_root: &Path, repo: &Path) -> PathBuf {
     base.join(owner).join("worker-check")
 }
 
-pub(super) fn run_scoped_javascript(command: Command, high: u64, marker: &Path) -> Result<std::process::ExitStatus> {
+/// `log` takes the command's stdout and stderr; without it they are inherited.
+pub(super) fn run_scoped_javascript(command: Command, high: u64, marker: &Path, log: Option<&Path>) -> Result<std::process::ExitStatus> {
     let _ = std::fs::remove_file(marker);
     let mut command = crate::factory_build_memory::scope_command(
         command,
@@ -602,6 +661,10 @@ pub(super) fn run_scoped_javascript(command: Command, high: u64, marker: &Path) 
         high,
         marker,
     );
+    if let Some(log) = log {
+        let file = std::fs::File::create(log)?;
+        command.stdout(file.try_clone()?).stderr(file);
+    }
     #[cfg(unix)]
     {
         command.process_group(0);
@@ -612,7 +675,7 @@ pub(super) fn run_scoped_javascript(command: Command, high: u64, marker: &Path) 
         .spawn()
         .context("start JavaScript stability command")?;
     #[cfg(unix)]
-    let status = worker_check::wait_for_worker_command(&mut child)?;
+    let status = worker_check::wait_for_worker_command(&mut child, &mut false)?;
     #[cfg(not(unix))]
     let status = child.wait()?;
     Ok(status)
@@ -631,7 +694,7 @@ fn playwright_listing(
         .arg("test").arg("--config").arg(config).args(["--list", "--reporter=json"])
         .arg(regex::escape(&repo.join(spec).to_string_lossy()))
         .env("PLAYWRIGHT_JSON_OUTPUT_FILE", &report);
-    if !run_scoped_javascript(command, high, &scratch.join("listing-scope")).ok()?.success() { return None; }
+    if !run_scoped_javascript(command, high, &scratch.join("listing-scope"), Some(&scratch.join("listing.log"))).ok()?.success() { return None; }
     let listed: Value = serde_json::from_slice(&std::fs::read(&report).ok()?).ok()?;
     let root = playwright_report_root(repo, &listed);
     let mut tests = BTreeSet::new();

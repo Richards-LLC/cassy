@@ -14,7 +14,8 @@ pub(super) fn attribute(
     report: &Value,
     environment: &[(&str, &str)],
     high: u64,
-) -> Result<(BTreeSet<(Identity, String)>, String)> {
+    inherited: &mut BTreeSet<(Identity, String)>,
+) -> Result<String> {
     let base = crate::factory_worker_check::proof_diff_base(
         cas_root, repo, crate::config::Config::load(cas_root)?.factory().epic_base_branch.as_deref(),
     )?;
@@ -40,7 +41,7 @@ pub(super) fn attribute(
         .arg(&helper).args(["--base-sha", &base])
         .arg("--web-report").arg(&input).arg("--web-run").arg(&settings)
         .arg("--out").arg(&output);
-    let success = super::run_scoped_javascript(command, high, &evidence.join("scope"))?.success();
+    let success = super::run_scoped_javascript(command, high, &evidence.join("scope"), None)?.success();
     let attribution: Value = serde_json::from_slice(&std::fs::read(&output)
         .context("base attribution did not produce evidence")?)?;
     if attribution["base"] != base {
@@ -49,7 +50,6 @@ pub(super) fn attribute(
     let tasks = crate::store::open_task_store(cas_root)?;
     let branch = crate::factory_worker_check::git(repo, &["branch", "--show-current"])?;
     let source = tasks.list(None)?.into_iter().find(|task| task.branch.as_deref() == Some(&branch));
-    let mut inherited = BTreeSet::new();
     let mut repairs = Vec::new();
     for failure in attribution["inherited"].as_array().context("inherited failures missing")? {
         let path = failure["binary"].as_str().context("inherited journey path")?;
@@ -92,5 +92,5 @@ pub(super) fn attribute(
     if !success || attribution["status"] != "inherited" || inherited.is_empty() {
         bail!(crate::gates::tag("G-61", format!("delivery failure or unresolved base comparison; evidence={}", output.display())));
     }
-    Ok((inherited, note))
+    Ok(note)
 }

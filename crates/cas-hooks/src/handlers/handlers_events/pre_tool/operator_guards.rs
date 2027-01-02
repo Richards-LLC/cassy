@@ -8,13 +8,11 @@ use crate::integration;
 /// Heading of every agent-config write refusal; tests name the guard by it.
 pub const CASSY_CONFIG_DENIAL: &str = "🚫 CASSY CONFIG";
 
-/// Refusal for an agent tool call that writes, edits, moves over or deletes a Cassy config file
-/// (`.cas/config.toml` or `config.yaml`, or the global `~/.config/cas/` one) directly. Agents
-/// change ordinary keys with `cas config set`; security-relevant keys are the operator's.
-pub(super) fn cas_config_file_write_denial(input: &HookInput) -> Option<String> {
+/// Every path, as written, that a file tool, patch or shell command writes, edits, links or deletes.
+pub(super) fn written_paths(input: &HookInput) -> Option<Vec<String>> {
     let tool = input.tool_name.as_deref()?;
     let tool_input = input.tool_input.as_ref()?;
-    let raw_targets: Vec<String> = match tool {
+    Some(match tool {
         "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => tool_input
             .get("file_path")
             .or_else(|| tool_input.get("path"))
@@ -52,19 +50,26 @@ pub(super) fn cas_config_file_write_denial(input: &HookInput) -> Option<String> 
             })
             .unwrap_or_default(),
         _ => return None,
+    })
+}
+
+/// `raw` from [`written_paths`] as a normalized absolute path.
+pub(super) fn written_path(raw: &str, cwd: &str, home: Option<&Path>) -> std::path::PathBuf {
+    let expanded = match (raw.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => std::path::PathBuf::from(raw),
     };
+    lexically_normalize_path(Path::new(cwd).join(expanded))
+}
+
+/// Refusal for an agent tool call that writes, edits, moves over or deletes a Cassy config file
+/// (`.cas/config.toml` or `config.yaml`, or the global `~/.config/cas/` one) directly. Agents
+/// change ordinary keys with `cas config set`; security-relevant keys are the operator's.
+pub(super) fn cas_config_file_write_denial(input: &HookInput) -> Option<String> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let global = crate::config::global_cas_dir();
-    let target = raw_targets.into_iter().find(|raw| {
-        let expanded = match (raw.strip_prefix("~/"), home.as_ref()) {
-            (Some(rest), Some(home)) => home.join(rest),
-            _ => std::path::PathBuf::from(raw),
-        };
-        let path = lexically_normalize_path(if expanded.is_absolute() {
-            expanded
-        } else {
-            std::path::PathBuf::from(&input.cwd).join(expanded)
-        });
+    let target = written_paths(input)?.into_iter().find(|raw| {
+        let path = written_path(raw, &input.cwd, home.as_deref());
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         let is_config = matches!(name, "config.toml" | "config.yaml" | "config.yml");
         let parent = path.parent();

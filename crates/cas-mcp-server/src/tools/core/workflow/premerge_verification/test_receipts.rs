@@ -27,7 +27,15 @@ pub(super) fn record(candidate: &Candidate, task: &Task) -> Result<(), String> {
     } else {
         vec![]
     };
-    let evidence = serde_json::json!({"commit": head, "passed": passed, "not_run": not_run});
+    // What each shared build ran for whom, and what failed in one that split.
+    let mut batches = Vec::new();
+    for batch in passing.records().iter().filter_map(|(_, _, test)| test.batch.as_ref()) {
+        if !batches.contains(&batch) { batches.push(batch); }
+    }
+    let mut evidence = serde_json::json!({"commit": head, "passed": passed, "not_run": not_run});
+    if !batches.is_empty() {
+        evidence["batches"] = serde_json::to_value(batches).map_err(|error| error.to_string())?;
+    }
     std::fs::write(candidate.directory()?.join(RECORD), evidence.to_string())
         .map_err(|error| error.to_string())
 }

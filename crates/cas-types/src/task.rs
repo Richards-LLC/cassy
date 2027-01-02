@@ -924,6 +924,9 @@ pub struct PortableTestReceipt {
     pub stability: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widened: Option<serde_json::Value>,
+    /// Present when a batch candidate ran the tests, or a failed batch was split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<serde_json::Value>,
 }
 
 /// A no-delivery or portable no-code close waiting on one exact verdict.

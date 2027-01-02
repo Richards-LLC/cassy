@@ -3,6 +3,7 @@ import {
   planSupervisorSend,
   sendBlockTone,
   sendsOnEnter,
+  SubmittingDrafts,
   supervisorMessage,
   supervisorTarget,
   type SupervisorSendContext,
@@ -87,6 +88,22 @@ describe("Cassy Cloud composer send key", () => {
     expect(sendsOnEnter(key({ metaKey: true }))).toBe(false);
     expect(sendsOnEnter(key({ ctrlKey: true }))).toBe(false);
     expect(sendsOnEnter(key({ altKey: true }))).toBe(false);
+  });
+});
+
+describe("Cassy Cloud repeated submit", () => {
+  it("drops an unchanged draft until its submission ends, but never a changed one", () => {
+    const drafts = new SubmittingDrafts();
+    const endFirst = drafts.begin("atlas:cas-src", "Run the gate once.", []);
+    expect(endFirst).toBeDefined();
+    expect(drafts.begin("atlas:cas-src", "Run the gate once.", [])).toBeUndefined();
+    expect(drafts.begin("atlas:cas-web", "Run the gate once.", [])).toBeDefined();
+    expect(drafts.begin("atlas:cas-src", "Run the gate once.", ["file-1"])).toBeDefined();
+    const endChanged = drafts.begin("atlas:cas-src", "Then tell me the result.", [])!;
+    endFirst!();
+    expect(drafts.begin("atlas:cas-src", "Then tell me the result.", [])).toBeUndefined();
+    endChanged();
+    expect(drafts.begin("atlas:cas-src", "Then tell me the result.", [])).toBeDefined();
   });
 });
 

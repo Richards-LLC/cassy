@@ -1533,7 +1533,9 @@ pub(super) fn heredoc_consumer(line: &str) -> (bool, bool, bool) {
     let Some(last) = statements.last() else { return (false, false, false) };
     let Some((executable, args)) = last.split_first() else { return (false, false, false) };
     let name = shell_word_basename(executable);
-    let shell = matches!(name, "bash" | "sh" | "zsh" | "dash" | "ksh");
+    // `NAME=value bash <<EOF` and `timeout 9 bash <<EOF` run the body too.
+    let shell = unwrapped_command_index(last)
+        .is_some_and(|index| matches!(shell_word_basename(&last[index]), "bash" | "sh" | "zsh" | "dash" | "ksh"));
     let python = statements.len() == 1
         && name.strip_prefix("python").is_some_and(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
         && args.last().is_some_and(|last| last == "-")
@@ -1596,25 +1598,7 @@ pub fn shell_command_invocations(command: &str) -> Vec<(String, Vec<String>)> {
 
 pub(in super::super) fn shell_invocations_and_assignments(command: &str) -> (Vec<(String, Vec<String>)>, Vec<String>) {
     let scan = scan_shell_invocations(command);
-    let assignments = scan
-        .statements
-        .into_iter()
-        .flat_map(|words| {
-            let end = match unwrapped_command_index(&words) {
-                Some(index)
-                    if !matches!(
-                        shell_word_basename(&words[index]),
-                        "export" | "declare" | "typeset" | "local" | "readonly"
-                    ) =>
-                {
-                    index
-                }
-                _ => words.len(),
-            };
-            words.into_iter().take(end)
-        })
-        .filter(|word| word.split_once('=').is_some_and(|(name, _)| is_shell_variable_name(name)))
-        .collect();
+    let assignments = scan.assignments();
     (scan.commands, assignments)
 }
 
@@ -1633,6 +1617,32 @@ pub(super) struct ShellInvocationScan {
     pub(super) unresolved_heredoc: bool,
     pub(super) unresolved_ansi_c: bool,
     pub(super) unread: Vec<String>,
+}
+
+impl ShellInvocationScan {
+    /// Every `NAME=value` a statement puts in front of its command or exports.
+    pub(super) fn assignments(&self) -> Vec<String> {
+        self
+            .statements
+            .iter()
+            .flat_map(|words| {
+                let end = match unwrapped_command_index(words) {
+                    Some(index)
+                        if !matches!(
+                            shell_word_basename(&words[index]),
+                            "export" | "declare" | "typeset" | "local" | "readonly"
+                        ) =>
+                    {
+                        index
+                    }
+                    _ => words.len(),
+                };
+                words.iter().take(end)
+            })
+            .filter(|word| word.split_once('=').is_some_and(|(name, _)| is_shell_variable_name(name)))
+            .cloned()
+            .collect()
+    }
 }
 
 /// What a guard names when [`ShellInvocationScan::unread`] is not empty.

@@ -36,6 +36,8 @@ struct Refusals {
     missing_actor: usize,
     missing_harness: usize,
     legacy_facts_without_call_id: usize,
+    /// Guard warnings whose call proceeded; in none of the counts above.
+    allowed_warnings_by_code: BTreeMap<String, usize>,
     observed_merges: usize,
     per_observed_merge: Option<f64>,
 }
@@ -140,6 +142,10 @@ fn refusals(db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>, merges:
         Ok((r.get::<_, i64>(0)?.to_string(), r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))? {
         let (id, code, metadata) = row?;
         let metadata: Value = metadata.and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
+        if crate::gates::facts::was_allowed(&metadata) {
+            *found.allowed_warnings_by_code.entry(code).or_default() += 1;
+            continue;
+        }
         *found.by_code.entry(code).or_default() += 1;
         found.facts += 1;
         found.missing_actor += usize::from(metadata["actor"].as_str().is_none());
@@ -205,9 +211,10 @@ pub(super) fn render(efficiency: &Efficiency) -> String {
     let seconds = |n: Option<f64>| n.map_or_else(|| "unknown".into(), |n| format!("{n:.2}"));
     let _ = writeln!(out, "\nRecorded factory window {} (local rows only)", efficiency.interval);
     let _ = writeln!(out, "  Refusals: {}", efficiency.refusals.render(|r| format!(
-        "{} calls / {} observed merges; {} per merge; calls by actor {:?}; {} code facts ({:?}); {} without actor, {} without harness, {} legacy facts without a call id",
+        "{} calls / {} observed merges; {} per merge; calls by actor {:?}; {} code facts ({:?}); {} without actor, {} without harness, {} legacy facts without a call id; {} allowed warnings not counted ({:?})",
         r.calls, r.observed_merges, r.per_observed_merge.map_or_else(|| "unknown".into(), |n| format!("{n:.2}")),
-        r.by_actor, r.facts, r.by_code, r.missing_actor, r.missing_harness, r.legacy_facts_without_call_id)));
+        r.by_actor, r.facts, r.by_code, r.missing_actor, r.missing_harness, r.legacy_facts_without_call_id,
+        r.allowed_warnings_by_code.values().sum::<usize>(), r.allowed_warnings_by_code)));
     let _ = writeln!(out, "  Supervisor wake latency: {}", efficiency.supervisor_wakes_by_harness.render(|rows| {
         rows.iter().map(|(h, r)| format!("{h}: {} wakes; injection median/p90 {}/{} s; start median/p90 {}/{} s ({} starts, {} missing, {} invalid)",
             r.wakes, seconds(r.created_to_injected.median_seconds), seconds(r.created_to_injected.p90_seconds),
@@ -257,6 +264,7 @@ mod tests {
             (since, "G-68", json!({"fact_id":"call-1", "actor":"actor", "harness":"codex"})),
             (since + Duration::minutes(1), "UNCODED", json!({})),
             (since + Duration::minutes(2), "G-61", json!({"fact_id":"call-2", "actor":"other-actor", "harness":"claude"})),
+            (since + Duration::minutes(3), "H-05", json!({"fact_id":"call-3", "actor":"actor", "harness":"codex", "outcome":"allowed"})),
             (until, "G-61", json!({})),
         ] {
             db.execute("INSERT INTO events(event_type,entity_type,entity_id,summary,metadata,created_at) VALUES ('gate_refused','gate',?1,'',?2,?3)",
@@ -312,6 +320,8 @@ mod tests {
         assert!(text.contains("other-actor"));
         let Measure::Known(r) = report.efficiency.refusals else { panic!("refusals unavailable") };
         assert_eq!((r.calls, r.facts, r.observed_merges), (3, 4, 2));
+        assert_eq!(r.by_code, BTreeMap::from([("G-61".into(), 2), ("G-68".into(), 1), ("UNCODED".into(), 1)]));
+        assert_eq!(r.allowed_warnings_by_code, BTreeMap::from([("H-05".into(), 1)]));
         assert_eq!(r.per_observed_merge, Some(1.5));
         assert_eq!((r.missing_actor, r.missing_harness, r.legacy_facts_without_call_id), (1, 1, 1));
         let Measure::Known(w) = report.efficiency.supervisor_wakes_by_harness else { panic!("wakes unavailable") };

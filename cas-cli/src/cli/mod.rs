@@ -787,13 +787,17 @@ pub fn human_error_message(error: &anyhow::Error) -> String {
         .to_owned()
 }
 
-/// Read-only factory daemon admission, called before process-wide startup
-/// logging/telemetry and again for library callers of `run`.
+/// Read-only admission for factory daemons and guarded store writes, called
+/// before process-wide startup logging/telemetry and again for library callers
+/// of `run`.
 pub fn validate_process_startup(cli: &Cli) -> anyhow::Result<()> {
     if let Some(Commands::Factory(args)) = &cli.command
         && let Some(factory::FactoryCommands::Daemon { session, cwd, .. }) = &args.command
     {
         crate::ui::factory::validate_daemon_start(session, cwd)?;
+    }
+    if let Some((command, choice)) = command_store_guard(&cli.command) {
+        store_choice::explicit_root(command, choice)?;
     }
     Ok(())
 }

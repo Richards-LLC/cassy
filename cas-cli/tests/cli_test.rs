@@ -46,6 +46,48 @@ fn task_sync_intent_quarantine_requires_an_explicit_reason() {
     );
 }
 
+/// Repository, index and config selectors a caller (a Git hook, say) exports.
+fn inherited_git_env() -> impl Iterator<Item = std::ffi::OsString> {
+    std::env::vars_os().map(|(key, _)| key).filter(|key| key.to_string_lossy().starts_with("GIT_"))
+}
+
+/// A fixture directory only its owner can enter, from creation and under any umask.
+fn private_fixture() -> TempDir {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let temp = builder.tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(temp.path()).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the fixture must be private to its owner");
+    }
+    temp
+}
+
+/// Run Git in `dir` under the fixture's synthetic HOME, without the caller's
+/// repository, index, config or hooks.
+fn fixture_git(root: &std::path::Path, dir: &std::path::Path, args: &[&str]) {
+    let mut git = std::process::Command::new("git");
+    for key in inherited_git_env() {
+        git.env_remove(key);
+    }
+    let status = git
+        .env("HOME", root.join(".test-home"))
+        .env("XDG_CONFIG_HOME", root.join(".test-xdg-config"))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
 pub(super) fn cas_cmd(root: &std::path::Path) -> Command {
     let mut cmd = Command::new(cas::test_paths::cas_binary());
     let home = root.join(".test-home");
@@ -55,6 +97,10 @@ pub(super) fn cas_cmd(root: &std::path::Path) -> Command {
     if let Some(host_home) = std::env::var_os("HOME") {
         cmd.env("CAS_TEST_PROTECTED_HOME", host_home);
     }
+    for key in inherited_git_env() {
+        cmd.env_remove(key);
+    }
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1");
     cmd.env("HOME", home).env("XDG_CONFIG_HOME", xdg).env_remove("CODEX_HOME");
     // Clear CAS_ROOT to prevent env pollution from parent shell
     // Tests should use current_dir() for isolation, not inherit env vars
@@ -3009,7 +3055,7 @@ fn test_knowledge_read_of_unknown_page_fails_loudly() {
 /// other command — factory workers in clones depend on it).
 #[test]
 fn cas_root_override_of_a_differing_cwd_root_is_announced_on_stderr() {
-    let temp = TempDir::new().unwrap();
+    let temp = private_fixture();
     let live = temp.path().join("live");
     let copy = temp.path().join("copy");
     std::fs::create_dir_all(&live).unwrap();
@@ -3160,8 +3206,7 @@ fn cas_root_override_of_a_differing_cwd_root_is_announced_on_stderr() {
         vec!["add", "."],
         vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture"],
     ] {
-        let status = std::process::Command::new("git").args(&args).current_dir(&worktree).status().unwrap();
-        assert!(status.success(), "git {args:?}");
+        fixture_git(temp.path(), &worktree, &args);
     }
     // The fixture crate has none of this repository's nextest profiles: the outer
     // runner's NEXTEST_* settings (CI exports NEXTEST_PROFILE=queue) must not reach it.
@@ -3211,7 +3256,7 @@ fn cas_root_override_of_a_differing_cwd_root_is_announced_on_stderr() {
 /// `--store here` writes the working-directory project.
 #[test]
 fn cloud_project_set_across_differing_stores_refuses_and_writes_nothing() {
-    let temp = TempDir::new().unwrap();
+    let temp = private_fixture();
     let cas_src = temp.path().join("cas-src");
     let violet = temp.path().join("violet_ps");
     std::fs::create_dir_all(&cas_src).unwrap();
@@ -3276,19 +3321,12 @@ fn cloud_project_set_across_differing_stores_refuses_and_writes_nothing() {
 
 #[test]
 fn cloud_project_set_here_refuses_without_a_local_store() {
-    let temp = TempDir::new().unwrap();
+    let temp = private_fixture();
     let inherited = temp.path().join("inherited/.cas");
     let working = temp.path().join("working");
     std::fs::create_dir_all(&inherited).unwrap();
     std::fs::create_dir(&working).unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&working)
-            .status()
-            .unwrap()
-            .success()
-    );
+    fixture_git(temp.path(), &working, &["init", "-q"]);
     let config = inherited.join("config.toml");
     let original = "[project]\ncanonical_id = \"inherited-project\"\n";
     std::fs::write(&config, original).unwrap();
@@ -3327,13 +3365,90 @@ fn cloud_project_set_here_refuses_without_a_local_store() {
     );
 }
 
+/// A worker whose scratch setup failed ran `cas cloud project set` with
+/// CAS_ROOT naming a missing directory; discovery fell through to the worktree's
+/// parent project and rewrote its live config. An explicit root that is not a
+/// directory now refuses before anything, startup logs included, is written.
+#[test]
+fn guarded_writes_refuse_an_unresolvable_cas_root_from_a_worktree() {
+    let temp = private_fixture();
+    let parent = temp.path().join("parent");
+    let store = parent.join(".cas");
+    std::fs::create_dir(&parent).unwrap();
+    cas_cmd(temp.path()).current_dir(&parent).args(["init", "--yes"]).assert().success();
+    cas::cloud::CloudConfig {
+        endpoint: "http://127.0.0.1:1".into(),
+        token: Some("fixture-token".into()),
+        ..Default::default()
+    }
+    .save_to(&store.join("cloud.json"))
+    .unwrap();
+    let worktree = store.join("worktrees/fixture");
+    for args in [
+        vec!["init", "-q"],
+        vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "fixture"],
+        vec!["worktree", "add", "-q", worktree.to_str().unwrap()],
+    ] {
+        fixture_git(temp.path(), &parent, &args);
+    }
+    let not_a_directory = temp.path().join("file");
+    std::fs::write(&not_a_directory, "").unwrap();
+    let empty_directory = temp.path().join("empty");
+    std::fs::create_dir(&empty_directory).unwrap();
+
+    // Every file in the project: config, database (and so its queue) and logs.
+    let snapshot = || {
+        walkdir::WalkDir::new(&parent)
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| (entry.path().to_path_buf(), std::fs::read(entry.path()).unwrap()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let run = |cas_root: Option<&std::path::Path>, args: &[&str]| {
+        let mut command = cas_cmd(temp.path());
+        command.current_dir(&worktree).args(args);
+        if let Some(root) = cas_root {
+            command.env("CAS_ROOT", root);
+        }
+        command.assert()
+    };
+    let set = ["cloud", "project", "set", "retargeted"];
+    let set_cas_root = ["cloud", "project", "set", "retargeted", "--store", "cas-root"];
+    let before = snapshot();
+    for root in [temp.path().join("missing"), "".into(), not_a_directory] {
+        for args in [&set[..], &set_cas_root, &["config", "set", "sync.min_helpful", "7"]] {
+            run(Some(&root), args)
+                .failure()
+                .stderr(predicate::str::contains(format!("CAS_ROOT is set to \"{}\"", root.display())));
+            assert!(snapshot() == before, "{args:?} with CAS_ROOT={root:?} changed the parent project");
+        }
+    }
+    let config = || std::fs::read(store.join("config.toml")).unwrap();
+    let original = config();
+    run(Some(&empty_directory), &set).failure();
+    assert_eq!(config(), original, "an empty directory is not the parent's store");
+
+    // A valid root, an unset one and an explicit `here` still write.
+    let missing = temp.path().join("missing");
+    for (root, args) in [
+        (Some(store.as_path()), ["cloud", "project", "set", "valid-root"].as_slice()),
+        (None, &["cloud", "project", "set", "unset-root"]),
+        (Some(missing.as_path()), &["cloud", "project", "set", "here-root", "--store", "here"]),
+    ] {
+        run(root, args).success();
+        let written: toml::Value = toml::from_str(std::str::from_utf8(&config()).unwrap()).unwrap();
+        assert_eq!(written["project"]["canonical_id"].as_str(), Some(args[3]));
+    }
+}
+
 /// The other half of the honesty contract: when there is nothing to
 /// disambiguate — CAS_ROOT pointing at the very store the working directory
 /// would have resolved on its own — there must be no notice at all. A banner
 /// that fires on every ordinary factory command is a banner nobody reads.
 #[test]
 fn cas_root_matching_the_cwd_root_produces_no_notice() {
-    let temp = TempDir::new().unwrap();
+    let temp = private_fixture();
     let project = temp.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
 

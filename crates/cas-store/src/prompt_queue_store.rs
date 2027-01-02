@@ -3341,6 +3341,9 @@ pub trait PromptQueueStore: Send + Sync {
     /// Peek at pending prompts without marking as processed
     fn peek_all(&self, limit: usize) -> Result<Vec<QueuedPrompt>>;
 
+    /// The rows [`PromptQueueStore::pending_count`] counts, by priority, then oldest first.
+    fn peek_pending(&self, limit: usize) -> Result<Vec<QueuedPrompt>>;
+
     /// Resolve daemon QA rejection notices from the task's current assignee
     /// before roster-based selection. Returns changed rows for daemon cache eviction.
     fn refresh_qa_rejection_targets(&self, factory_session: &str, prompt_id: Option<i64>) -> Result<Vec<i64>>;
@@ -3905,9 +3908,13 @@ pub trait PromptQueueStore: Send + Sync {
     fn undelivered_lifecycle_relay_count(&self) -> Result<usize>;
 
     /// Get count of pending prompts
+    /// Counts rows a transport may still deliver, whatever their age or retry
+    /// backoff. An acknowledged direct message is complete even when its
+    /// `processed_at` was never stamped.
     fn pending_count(&self) -> Result<usize>;
 
-    /// Terminally abandon pending prompts older than the requested age.
+    /// Terminally abandon prompts older than the requested age that
+    /// [`PromptQueueStore::pending_count`] still counts.
     ///
     /// This is the safe remediation primitive for historical poison queues:
     /// it preserves rows and their forensic status instead of deleting them.
@@ -8687,6 +8694,18 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         Ok(prompts)
     }
 
+    fn peek_pending(&self, limit: usize) -> Result<Vec<QueuedPrompt>> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        let sql = format!(
+            "SELECT id, source, target, prompt, created_at, processed_at, summary, priority, acked_at, urgent, factory_session, origin_agent_id, origin_kind, operator_label, operator_device_id, operator_device_label, operator_scopes, operator_verified
+             FROM prompt_queue
+             WHERE processed_at IS NULL {NOT_ALREADY_CONSUMED_SQL} {NOT_NOTICE_DIGEST_SQL}
+             ORDER BY priority ASC, id ASC
+             LIMIT ?"
+        );
+        Self::query_lane(&conn, &sql, &[Box::new(limit as i64)])
+    }
+
     fn refresh_qa_rejection_targets(
         &self,
         factory_session: &str,
@@ -10798,7 +10817,10 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
 
         let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM prompt_queue WHERE processed_at IS NULL",
+            &format!(
+                "SELECT COUNT(*) FROM prompt_queue WHERE processed_at IS NULL
+                 {NOT_ALREADY_CONSUMED_SQL} {NOT_NOTICE_DIGEST_SQL}"
+            ),
             [],
             |row| row.get(0),
         )?;
@@ -10816,15 +10838,17 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 "expired by explicit queue remediation (older_than_secs={older_than_secs})"
             );
             let ids = tx
-                .prepare_cached(
+                .prepare_cached(&format!(
                     "UPDATE prompt_queue
                  SET processed_at = COALESCE(processed_at, ?),
                      highest_stage = 'abandoned',
                      last_pending_reason = 'abandoned_unknown_target',
                      last_pending_detail = ?,
                      next_attempt_at = NULL
-                 WHERE processed_at IS NULL AND created_at < ? RETURNING id",
-                )?
+                 WHERE processed_at IS NULL AND created_at < ?
+                     {NOT_ALREADY_CONSUMED_SQL} {NOT_NOTICE_DIGEST_SQL}
+                 RETURNING id"
+                ))?
                 .query_map(params![now, detail, cutoff], |row| row.get::<_, i64>(0))?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             Self::notify_bulk_abandoned_senders_in_tx(&tx, &ids, false)?;
@@ -17773,33 +17797,43 @@ mod tests {
     }    #[test]
     fn explicit_age_remediation_abandons_only_old_pending_rows() {
         let (_temp, store) = create_test_store();
-        let old = store.enqueue("supervisor", "dead-worker", "old").unwrap();
-        let recent = store
-            .enqueue("supervisor", "live-worker", "recent")
+        let acked = store.enqueue("supervisor", "worker-a", "done").unwrap();
+        store.ack(acked).unwrap();
+        let in_flight = store.enqueue("supervisor", "worker-a", "arriving").unwrap();
+        assert!(store.claim_recipient_transport(in_flight, "worker-a").unwrap());
+        let unread = store.enqueue("supervisor", "worker-a", "old").unwrap();
+        // One reader's acknowledgement leaves a broadcast deliverable to the rest.
+        let broadcast = store.enqueue("supervisor", "all_workers", "all").unwrap();
+        store
+            .acknowledge_for_recipients(broadcast, &["worker-a".into()], None)
             .unwrap();
-        {
-            let conn = store.conn.lock().unwrap();
-            conn.execute(
-                "UPDATE prompt_queue SET created_at = ? WHERE id = ?",
-                params![(Utc::now() - chrono::Duration::days(30)).to_rfc3339(), old],
-            )
-            .unwrap();
-        }
+        let recent = store.enqueue("supervisor", "worker-a", "recent").unwrap();
 
-        assert_eq!(store.abandon_pending_older_than(24 * 60 * 60).unwrap(), 1);
-        assert_eq!(
-            store.message_delivery_report(old).unwrap().unwrap().stage,
-            DeliveryStage::Abandoned
-        );
-        assert_eq!(
-            store
-                .peek_for_targets(&["live-worker"], None, 10)
+        let eligible = || {
+            let mut ids: Vec<_> = store
+                .peek_for_targets(&["worker-a", "all_workers"], None, 10)
                 .unwrap()
                 .iter()
                 .map(|row| row.id)
-                .collect::<Vec<_>>(),
-            vec![recent]
-        );
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(eligible(), vec![unread, broadcast, recent]);
+        assert_eq!(store.pending_count().unwrap(), 3);
+
+        for id in [acked, in_flight, unread, broadcast] {
+            backdate(&store, id, 30 * 24 * 60 * 60);
+        }
+        assert_eq!(store.pending_count().unwrap(), 3, "age does not settle a row");
+        assert_eq!(store.abandon_pending_older_than(24 * 60 * 60).unwrap(), 2);
+
+        let stage = |id| store.message_delivery_report(id).unwrap().unwrap().stage;
+        assert_eq!(stage(acked), DeliveryStage::Confirmed);
+        assert_ne!(stage(in_flight), DeliveryStage::Abandoned);
+        assert_eq!(stage(unread), DeliveryStage::Abandoned);
+        assert_eq!(stage(broadcast), DeliveryStage::Abandoned);
+        assert_eq!(eligible(), vec![recent]);
     }
 
     #[test]

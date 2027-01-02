@@ -23,13 +23,32 @@ pub struct Proof {
     /// importing spec; a spec's own `File` proof names itself.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub configs: BTreeMap<String, String>,
+    /// Playwright tests that failed identically at the base and the delivery.
+    /// They satisfy the scope but never count as passed.
+    #[serde(default, skip_serializing_if = "no_failures")]
+    pub inherited: u64,
+}
+
+fn no_failures(count: &u64) -> bool { *count == 0 }
+
+impl Proof {
+    /// Whether the run executed a test: a pass, or an attributed inherited failure.
+    pub(super) fn executed(&self, passed: u64) -> bool { passed > 0 || self.inherited > 0 }
+
+    /// Passed and inherited totals, for worker output and reviewer evidence.
+    pub(super) fn totals(&self, passed: u64) -> String {
+        match self.inherited {
+            0 => format!("{passed} passed tests"),
+            inherited => format!("{passed} passed tests, {inherited} inherited failures (not passed)"),
+        }
+    }
 }
 
 pub(super) fn valid(proof: &Proof) -> bool {
     let relative = |path: &str| !Path::new(path).is_absolute()
         && Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_)));
     matches!(proof.runner.as_str(), "nextest" | "vitest" | "jest" | "playwright" | "node")
-        && (proof.configs.is_empty() || proof.runner == "playwright")
+        && ((proof.configs.is_empty() && proof.inherited == 0) || proof.runner == "playwright")
         && proof.configs.iter().all(|(spec, config)| !spec.is_empty() && relative(spec) && !config.is_empty() && relative(config))
         && match &proof.scope {
             Scope::Crate(package) => proof.runner == "nextest" && valid_package(package),
@@ -279,15 +298,15 @@ pub fn commands(cas_root: &Path, repo: &Path, paths: &[String], scopes: &[Scope]
 /// Same receipt envelope and immutable-input checks as focused proof; one kind,
 /// with an explicit scope instead of invented source-to-runtime identities.
 pub fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof, count: u64) -> Result<()> {
-    if clean_head(repo)? != head || count == 0 { bail!(crate::gates::tag("G-61", "widened run did not prove a nonempty clean delivery")); }
+    if clean_head(repo)? != head || !proof.executed(count) { bail!(crate::gates::tag("G-61", "widened run did not prove a nonempty clean delivery")); }
     let key = hex::encode(Sha256::digest(serde_json::to_vec(&proof)?));
     let selection = TargetedTest { package: proof.runner.clone(), harness: None, filter: format!("test(widened_{key})") };
     let path = test_receipt_path(cas_root, &repo.canonicalize()?, head, &selection);
     let receipt = CheckReceipt { head: head.into(), repo: repo.canonicalize()?, packages: Vec::new(),
-        no_default_features: false, target: None, workspace: None, ran: None,
+        no_default_features: false, target: None, workspace: None, ran: None, batch: None,
         test: Some(TestReceipt { filter: selection.filter, harness: None, count, stability: None,
             workspace: None, ran: None, requested: None,
-            widened: Some(proof), selected_log: None, host_path_opt_out: None, supervisor_recorded: None }) };
+            widened: Some(proof), selected_log: None, host_path_opt_out: None, supervisor_recorded: None, batch: None }) };
     std::fs::create_dir_all(path.parent().context("widened receipt directory")?)?;
     std::fs::write(path, serde_json::to_vec(&receipt)?)?;
     Ok(())

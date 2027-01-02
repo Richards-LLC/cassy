@@ -657,6 +657,61 @@ async fn failed_cli_push_leaves_the_row_retryable() {
     );
 }
 
+#[tokio::test]
+async fn a_refused_rehome_fails_push_and_sync_and_sends_nothing_cas_79b6() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let root = TempDir::new_in(home.path()).unwrap();
+    seed_project(&root, &server.uri(), "new-slug");
+    let queue = SyncQueue::open(root.path()).unwrap();
+    let cas = |args: &[&str]| {
+        Command::new(cas::test_paths::binary(
+            "cas",
+            option_env!("CARGO_BIN_EXE_cas").map(Into::into),
+        ))
+        .args(args)
+        .current_dir(root.path())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", home.path())
+        .env("CAS_ROOT", root.path())
+        .output()
+        .unwrap()
+    };
+
+    // Control: an empty push under the recorded slug succeeds.
+    queue.set_metadata("last_push_canonical_id", "new-slug").unwrap();
+    let allowed = cas(&["cloud", "push"]);
+    assert!(allowed.status.success(), "{allowed:?}");
+    assert!(String::from_utf8_lossy(&allowed.stdout).contains("Push complete"), "{allowed:?}");
+
+    queue.set_metadata("last_push_canonical_id", "old-slug").unwrap();
+    enqueue(&queue, EntityType::Entry, "held-entry", 8);
+    let refusal = "push refused: project slug changed from `old-slug` to `new-slug`";
+    for command in ["push", "sync"] {
+        let text = cas(&["cloud", command]);
+        assert_eq!(text.status.code(), Some(1), "{command}: {text:?}");
+        assert!(String::from_utf8_lossy(&text.stderr).contains(refusal), "{command}: {text:?}");
+        assert!(!String::from_utf8_lossy(&text.stdout).contains("complete"), "{command}: {text:?}");
+
+        let json = cas(&["--json", "cloud", command]);
+        assert_eq!(json.status.code(), Some(1), "{command}: {json:?}");
+        let report: serde_json::Value = serde_json::from_slice(&json.stdout)
+            .unwrap_or_else(|error| panic!("{command}: {error}: {json:?}"));
+        assert_eq!(report["status"], "error");
+        assert!(report["message"].as_str().unwrap().contains(refusal), "{report}");
+    }
+
+    let pending = queue.pending(10, 5).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!((pending[0].entity_id.as_str(), pending[0].retry_count), ("held-entry", 0));
+    let sent: Vec<_> = server.received_requests().await.unwrap().into_iter()
+        .filter(|request| request.url.path() != "/api/me")
+        .map(|request| format!("{} {}", request.method, request.url))
+        .collect();
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
 #[test]
 fn dry_run_plans_apply_scope_before_the_batch_limit() {
     let root = TempDir::new().unwrap();

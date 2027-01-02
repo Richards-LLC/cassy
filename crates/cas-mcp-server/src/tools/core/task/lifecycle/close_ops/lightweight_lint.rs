@@ -7,6 +7,12 @@ const LIGHTWEIGHT_LINT_REJECTION_GUIDANCE: &str = concat!(
     "merge-time diff review once these basics are clean."
 );
 
+const BLOCKED_MACROS: &[(&str, &str)] = &[
+    ("unimplemented!(", "`unimplemented!()` — replace with a real implementation"),
+    ("todo!(", "`todo!()` — replace with a real implementation"),
+    ("dbg!(", "`dbg!()` call — remove debug instrumentation before review"),
+];
+
 /// Outcome of the lightweight structural lint run used by the pre-close hook.
 #[derive(Debug)]
 pub(crate) enum LightweightLintOutcome {
@@ -40,9 +46,8 @@ pub(crate) fn run_lightweight_structural_lint(
 /// - `dbg!` macro calls (leftover debug instrumentation)
 /// - Commented-out code blocks larger than 5 consecutive lines
 ///
-/// This lint is intentionally cheap — it runs on raw diff text without
-/// language-aware parsing. False positives in multi-line string literals
-/// are accepted in exchange for zero external dependencies and <1s latency.
+/// Macro findings ignore Rust comments and literals. A file is read and parsed
+/// only when one of its added lines contains a macro name.
 ///
 /// ## Scope (cas-dc5d)
 ///
@@ -205,6 +210,30 @@ fn narrowest_parent_merge_base(
     best
 }
 
+/// Blank out Rust comments and literals, keeping line numbers unchanged.
+fn rust_code_without_comments_and_literals(source: &[u8]) -> Option<String> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_rust::LANGUAGE.into()).ok()?;
+    let tree = parser.parse(source, None)?;
+    let mut code = source.to_vec();
+    let mut pending = vec![tree.root_node()];
+    while let Some(node) = pending.pop() {
+        if matches!(
+            node.kind(),
+            "line_comment" | "block_comment" | "string_literal" | "raw_string_literal"
+        ) {
+            for byte in &mut code[node.byte_range()] {
+                if !matches!(*byte, b'\n' | b'\r') {
+                    *byte = b' ';
+                }
+            }
+        } else {
+            pending.extend(node.children(&mut node.walk()));
+        }
+    }
+    Some(String::from_utf8_lossy(&code).into_owned())
+}
+
 /// Decide whether a run of `//` comment lines is commented-out code or prose.
 ///
 /// Check 3 exists to catch a worker who commented out a block of code instead
@@ -215,7 +244,8 @@ fn narrowest_parent_merge_base(
 /// permanent, so the check would flag them on every close forever (cas-d0c0).
 ///
 /// Heuristic: strip the marker, ignore lines that carry no signal (blank
-/// comments and rule lines like `// -----`), then ask whether a *majority* of
+/// comments and rule lines like `// -----`), drop backtick-quoted names and
+/// HTML comment markers, then ask whether a *majority* of
 /// the remaining lines look like source code. Real commented-out code is
 /// overwhelmingly code-shaped; prose almost never is. A run with no
 /// signal-bearing lines at all (a pure box-drawing banner) is prose by
@@ -240,7 +270,7 @@ pub(super) fn comment_run_is_commented_out_code(comment_lines: &[String]) -> boo
         {
             return true;
         }
-        for token in ["=>", "->", "::", "()", "&&", "||", "==", "!=", "+=", "let "] {
+        for token in ["=>", "->", "()", "&&", "||", "==", "!=", "+=", "let "] {
             if body.contains(token) {
                 return true;
             }
@@ -272,7 +302,13 @@ pub(super) fn comment_run_is_commented_out_code(comment_lines: &[String]) -> boo
         if body.is_empty() || is_rule_line(body) {
             continue;
         }
-        if looks_like_code(body) {
+        let body = body
+            .split('`')
+            .step_by(2)
+            .collect::<String>()
+            .replace("<!--", "")
+            .replace("-->", "");
+        if looks_like_code(body.trim()) {
             code += 1;
         } else {
             prose += 1;
@@ -422,49 +458,42 @@ pub(super) fn run_lightweight_structural_lint_at_tip(
 
     let diff_entries = added_diff_entries(&diff_text);
 
-    // Check 1: unimplemented!() or todo!() macro calls — Rust-only.
-    // Use `contains("macro!(")` to catch both `macro!()` (no args) and
-    // `macro!("msg")` forms, regardless of where they appear on the line.
-    // Scoped to `*.rs` files; TypeScript/JS/Python etc. are not checked.
+    let mut code_by_path = std::collections::HashMap::new();
     for entry in &diff_entries {
         let DiffEntry::Added(added) = entry else {
             continue;
         };
-        if !added.is_rust_file {
+        if !added.is_rust_file
+            || !BLOCKED_MACROS.iter().any(|(call, _)| added.content.contains(call))
+        {
             continue;
         }
-        let trimmed = added.content.trim();
-        if trimmed.contains("unimplemented!(") {
-            violations.push(format!(
-                "{} line +{}: `unimplemented!()` — replace with a real implementation",
-                added.path, added.file_line,
-            ));
-        }
-        if trimmed.contains("todo!(") {
-            violations.push(format!(
-                "{} line +{}: `todo!()` — replace with a real implementation",
-                added.path, added.file_line,
-            ));
-        }
-    }
-
-    // Check 2: dbg! macro calls — Rust-only.
-    // Use `contains("dbg!(")` to catch all forms regardless of preceding
-    // whitespace: bare `dbg!(...)`, `=dbg!(...)`, `let x=dbg!(...)`, etc.
-    // Scoped to `*.rs` files; other languages do not use the dbg! macro.
-    for entry in &diff_entries {
-        let DiffEntry::Added(added) = entry else {
-            continue;
-        };
-        if !added.is_rust_file {
-            continue;
-        }
-        let trimmed = added.content.trim();
-        if trimmed.contains("dbg!(") {
-            violations.push(format!(
-                "{} line +{}: `dbg!()` call — remove debug instrumentation before review",
-                added.path, added.file_line,
-            ));
+        let code = code_by_path.entry(added.path.as_str()).or_insert_with(|| {
+            let source = if committed_range_parent.is_some() {
+                Command::new("git")
+                    .args(["show", &format!("{task_tip}:{}", added.path)])
+                    .current_dir(project_root)
+                    .output()
+                    .ok()
+                    .filter(|output| output.status.success())
+                    .map(|output| output.stdout)
+            } else {
+                std::fs::read(project_root.join(&added.path)).ok()
+            }?;
+            let code = rust_code_without_comments_and_literals(&source)?;
+            Some((String::from_utf8_lossy(&source).into_owned(), code))
+        });
+        let line = code
+            .as_ref()
+            .and_then(|(source, code)| {
+                let index = added.file_line.checked_sub(1)?;
+                (source.lines().nth(index)? == added.content).then(|| code.lines().nth(index))?
+            })
+            .unwrap_or(added.content);
+        for (call, problem) in BLOCKED_MACROS {
+            if line.contains(call) {
+                violations.push(format!("{} line +{}: {problem}", added.path, added.file_line));
+            }
         }
     }
 

@@ -191,7 +191,7 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         let handoff: String = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
             "SELECT prompt FROM prompt_queue WHERE source = 'supervisor-handoff' AND target = ?1",
             [successor], |row| row.get(0)).unwrap();
-        assert!(handoff.contains("Before acting, read each in the receipt and reconcile"), "{handoff}");
+        assert!(handoff.contains("the newest direction, correction or hold supersedes older ones"), "{handoff}");
         assert!(handoff.contains("OPEN OPERATOR ASKS (6)"), "{handoff}");
         assert!(!handoff.contains("Already handled.") && !handoff.contains(ship.1), "{handoff}");
         let open = [stale, meeting, hold, orders, zaprite, (seen, action)];

@@ -27,7 +27,7 @@ const DIRECTION_RECEIPT_LIMIT: usize = 40;
 /// Prefix of the one-line pointer to an older unread handoff receipt.
 const EARLIER_RECEIPT: &str = "- Earlier receipt: ";
 /// cas-1dbd: the predecessor's same-session human directions.
-const DIRECTIONS: &str = "Operator directions this session, newest first. Before acting, read each in the receipt and reconcile: the newest direction, correction or hold supersedes older ones and any plan built on them";
+const DIRECTIONS: &str = "Operator directions this session, newest first, kept as history. Check the receipt when one bears on your next action: the newest direction, correction or hold supersedes older ones and any plan built on them";
 
 /// cas-27e3: each parked delivery costs a git integration check plus the
 /// close merge/content guard, 2-21 s apiece on a 202-delivery store, which held
@@ -587,16 +587,38 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
     // longer matches, so repeats are no-ops.
     let queue = crate::store::open_prompt_queue_store(root)?;
     let mut rerouted = std::collections::HashMap::new();
-    for predecessor in store.supervisor_handoffs_claimed_by(successor)? {
+    let predecessors = store.supervisor_handoffs_claimed_by(successor)?;
+    for predecessor in &predecessors {
         let moved = queue.retarget_operator_rows_to_successor(
             &predecessor.name,
             predecessor.factory_session.as_deref(),
             &successor.name,
             successor.factory_session.as_deref(),
         )?;
-        rerouted.insert(predecessor.id, moved);
+        rerouted.insert(predecessor.id.clone(), moved);
     }
     for mut handoff in claimed {
+        // Handoffs from one lane repeat the same rows. The latest one that
+        // holds a row states it; every receipt keeps its own full copy.
+        let later = predecessors
+            .iter()
+            .position(|end| end.id == handoff.id)
+            .map_or(&[][..], |index| &predecessors[index + 1..]);
+        let asks: Vec<Value> = handoff
+            .operator_asks
+            .iter()
+            .filter(|ask| {
+                let text = ask["key"].as_str().or_else(|| ask["ask"].as_str()).unwrap_or_default();
+                !cas_store::is_session_noise(text)
+                    && !later.iter().flat_map(|end| &end.operator_asks).any(|newer| {
+                        newer["id"] == ask["id"]
+                            || (ask["key"].is_string()
+                                && newer["key"] == ask["key"]
+                                && newer["id"].as_i64() > ask["id"].as_i64())
+                    })
+            })
+            .cloned()
+            .collect();
         let dir = root.join("supervisor-handoffs");
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{}.json", handoff.id));
@@ -622,8 +644,8 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                 handoff.name, handoff.agent_id, handoff.reason, path.display()
             )
         };
-        let open: Vec<_> = handoff.operator_asks.iter().filter(|ask| ask["answered_at"].is_null()).collect();
-        detail.push_str(&active_objective(&handoff.operator_asks));
+        let open: Vec<_> = asks.iter().filter(|ask| ask["answered_at"].is_null()).collect();
+        detail.push_str(&active_objective(&asks));
         detail.push_str(&open_operator_asks(&open));
         // The complete immutable receipt remains readable when a large lane
         // exceeds startup's context budget. Each projection has an explicit count.
@@ -648,7 +670,10 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
             let visible: Vec<_> = if label == "Pending asks and blockers" {
                 ordered
                     .into_iter()
-                    .filter(|row| !pending_row_covered_by_asks(row, &handoff.operator_asks))
+                    .filter(|row| {
+                        !pending_row_covered_by_asks(row, &handoff.operator_asks)
+                            && !later.iter().flat_map(|end| &end.pending).any(|newer| same_pending_row(row, newer))
+                    })
                     .collect()
             } else {
                 ordered
@@ -714,12 +739,26 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Pending rows come from several tables whose IDs overlap, and receipts clip
+/// their text, so match the ID and the columns that name the source table.
+fn same_pending_row(a: &Value, b: &Value) -> bool {
+    a["id"] == b["id"]
+        && a["inherited_handoff"] == b["inherited_handoff"]
+        && ["prompt", "event_type", "trigger_type"]
+            .iter()
+            .all(|key| a[*key].is_null() == b[*key].is_null())
+}
+
 /// Suppress raw `pending` / `uncertain` Commander rows in `Pending asks and
 /// blockers` when `operator_asks` already covers the same ask (by ID, key, or
-/// stripped threaded prompt / compacted excerpt) so each open ask renders once.
+/// stripped threaded prompt / compacted excerpt) so each open ask renders once,
+/// or when the row is a session command or reaction with nothing to resolve.
 fn pending_row_covered_by_asks(row: &Value, asks: &[Value]) -> bool {
     if !matches!(row["delivery"].as_str(), Some("uncertain" | "pending")) {
         return false;
+    }
+    if row["prompt"].as_str().is_some_and(cas_store::is_session_noise) {
+        return true;
     }
     let normalized_prompt = row["prompt"].as_str().map(|prompt| {
         cas_store::strip_cas_reply_prefix(prompt)
@@ -800,7 +839,7 @@ fn open_operator_asks(asks: &[&serde_json::Value]) -> String {
     };
     let older = asks.len().saturating_sub(SHOWN);
     let mut text = format!(
-        "OPEN OPERATOR ASKS ({}). In your first reply, read them back one line per ask: done, in progress with its next step, or dropped and why. Where asks conflict, the newest wins.\n",
+        "OPEN OPERATOR ASKS ({}). Check what remains of each and resolve it; where asks conflict, the newest wins. Do not recite this list or earlier conversation to the operator: raise an ask only when it needs their decision or bears on their request.\n",
         asks.len()
     );
     if older > 0 {
@@ -951,7 +990,7 @@ pub fn status_section(root: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_HANDOFF_RECEIPT_BYTES, encode_bounded_receipt, record_end, resume};
+    use super::{MAX_HANDOFF_RECEIPT_BYTES, SOURCE, encode_bounded_receipt, record_end, resume};
     use cas_store::{
         AgentStore, OperatorStamp, OperatorTurn, OperatorTurnMetadata, PromptQueueStore, QueueOrigin,
         SqliteAgentStore, SqlitePromptQueueStore,
@@ -1169,5 +1208,64 @@ mod tests {
             (0..3).all(|i| parsed_extreme.tasks.iter().any(|t| t["id"] == format!("cas-run-{i}"))),
             "parked awaiting_merge tasks must sort ahead of trimmed in_progress tasks"
         );
+
+        // 3. Two lanes of one factory session end before a successor claims
+        // them, so both receipts hold the same history.
+        let replay = "factory-replay";
+        let typed = |turn: &str, text: &str| {
+            queue.record_terminal_transcript_turn(replay, "pane", turn, text, chrono::Utc::now()).unwrap()
+        };
+        let question = "Which region does the export use?";
+        let ship = "Ship the export tonight.";
+        let hold = "Hold the export until I confirm.";
+        let blocker = "Export job lacks a storage credential";
+        let command = typed("1", "<command-name>/mcp</command-name>\n  <command-message>mcp</command-message>\n  <command-args></command-args>");
+        let reaction = typed("2", "Love it!");
+        typed("3", question);
+        typed("4", ship);
+        queue.enqueue_with_session("swift-owl", "lane-heron", blocker, replay).unwrap();
+        for (id, offset) in [("lane-1", 10), ("lane-2", 20)] {
+            if id == "lane-2" {
+                typed("5", hold);
+            }
+            let mut lane = Agent::new_with_role(id.into(), "lane-heron".into(), AgentRole::Supervisor);
+            lane.machine_id = successor.machine_id.clone();
+            lane.factory_session = Some(replay.into());
+            lane.registered_at = successor.registered_at + chrono::Duration::seconds(offset);
+            agents.register(&lane).unwrap();
+            record_end(&root, id, Some("prompt_input_exit")).unwrap();
+            agents.unregister(id).unwrap();
+        }
+        let mut heir = Agent::new_with_role("heir".into(), "late-fox".into(), AgentRole::Supervisor);
+        heir.machine_id = successor.machine_id.clone();
+        heir.factory_session = Some("factory-replay-next".into());
+        heir.registered_at = successor.registered_at + chrono::Duration::seconds(30);
+        agents.register(&heir).unwrap();
+        resume(&root, &heir).unwrap();
+
+        let handoffs: Vec<_> = queue.peek_all(100).unwrap().into_iter()
+            .filter(|row| row.target == "late-fox" && row.source == SOURCE)
+            .map(|row| row.prompt)
+            .collect();
+        assert_eq!(handoffs.len(), 2, "{handoffs:?}");
+        let startup = handoffs.join("\n");
+        for unresolved in [question, ship, hold, blocker] {
+            assert_eq!(startup.matches(unresolved).count(), 1, "{unresolved}: {startup}");
+        }
+        assert!(startup.contains("OPEN OPERATOR ASKS (3)"), "{startup}");
+        assert!(startup.find(ship) < startup.find(hold), "the newer hold follows what it supersedes: {startup}");
+        for history in ["/mcp", "Love it", "read them back", "first reply"] {
+            assert!(!startup.contains(history), "{history}: {startup}");
+        }
+        for handoff in &handoffs {
+            let path = handoff.lines().find_map(|line| line.strip_prefix("Receipt: ")).unwrap();
+            let receipt: cas_store::SupervisorLaneSnapshot =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            for id in [command, reaction] {
+                assert!(receipt.directions.iter().any(|row| row["id"] == id), "history #{id} left the receipt");
+            }
+            assert_eq!(receipt.operator_asks.iter().filter(|ask| ask["ask"] == question).count(), 1);
+            assert!(receipt.pending.iter().any(|row| row["prompt"] == blocker));
+        }
     }
 }

@@ -3704,8 +3704,10 @@ function readmitCredential(machine: StoredMachine): void {
   void sendJournal.readmit(deliveryScope(machine, "readmit"), fence).then((cleared) => { if (cleared) sendJournal.onChange?.(); });
 }
 
+const QUEUE_FULL = "Too many messages in this conversation are still unsent or unconfirmed, so this one was not sent. Wait for one to be delivered, cancel a waiting one, or retry, edit or dismiss one that was not sent or confirmed.";
+const LEGACY_NOT_MOVED = "Browser storage could not move your earlier unsent messages. They are still saved; send again or reload to retry.";
 function journalRefusal(result: Exclude<JournalWrite, "kept">, machine: StoredMachine): string {
-  if (result === "full") return "Too many messages in this conversation are still unsent or unconfirmed, so this one was not sent. Wait for one to be delivered, cancel a waiting one, or retry, edit or dismiss one that was not sent or confirmed.";
+  if (result === "full") return QUEUE_FULL;
   if (result === "too-long") return "This message is too long to keep in browser storage. Edit it before sending.";
   if (result === "blocked") return `${pairingRefusal(machine.label)} This browser stopped keeping its messages when the pairing was refused; re-pair, then send it.`;
   const reason = sendJournal.storageFailure ? ` (${sendJournal.storageFailure})` : "";
@@ -3759,8 +3761,8 @@ function restoreStoredSends(machine: StoredMachine): void {
       // The originals are still in the old store. The next send or reload retries the move.
       restoredMachines.delete(machine.id);
       showComposerStatus(refused === "blocked" ? journalRefusal(refused, machine)
-        : "Browser storage could not move your earlier unsent messages. They are still saved; send again or reload to retry.", "error");
-    }
+        : LEGACY_NOT_MOVED, "error");
+    } else if (messageStatus?.text === LEGACY_NOT_MOVED) clearComposerStatus();
     await hydrateJournal(machine);
   })().catch(() => { showComposerStatus("Browser storage could not restore kept messages. Retry before sending.", "error"); });
   restoredMachines.set(machine.id, restore);
@@ -4058,7 +4060,8 @@ async function deliverSupervisorMessage(machine: StoredMachine, session: string,
     return false;
   }
   pendingThreadScopes.set(key, scopeKey(scope));
-  await journalWrites;
+  // Dismissed and settled messages must free their places before this one is admitted.
+  await persistPendingSends();
   if (!currentScope(machine, scope)) return false;
   if (retryOf) {
     const snapshot = await sendJournal.read(scope);
@@ -4105,6 +4108,7 @@ async function deliverSupervisorMessage(machine: StoredMachine, session: string,
     }
     history.discardRefused(retryOf);
   }
+  if (messageStatus?.session === key && messageStatus.text === QUEUE_FULL) clearComposerStatus();
   if (editOf) { history.retireRefused(editOf); editingRefused = undefined; }
   if ((retryOf || editOf) && messageStatus?.session === key && messageStatus.text === REFUSED_SEE_ABOVE
     && !history.visibleEvents().some((event) => event.kind === "send" && history.isFailedSend(event.value))) clearComposerStatus();

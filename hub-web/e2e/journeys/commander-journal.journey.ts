@@ -251,6 +251,17 @@ test("HUB-J12 a full queue refuses the 21st message and delivers the 20 it kept 
     await expect.poll(() => hub.sends.map(row => row.text), { timeout: 20_000 }).toEqual(kept);
     await expect(composer).toHaveValue("One too many");
   });
+  await journey.stage("Dismissing one unconfirmed message makes room, and the refusal notice clears", async () => {
+    await page.clock.fastForward(15_000);
+    await send(page, "One too many");
+    await expect(messageStatus(page)).toContainText("this one was not sent");
+    await page.getByRole("button", { name: "Review 20 messages not confirmed", exact: true }).click();
+    await page.getByRole("button", { name: "Dismiss this notice", exact: true }).first().click();
+    await send(page, "One too many");
+    await expect.poll(() => hub.sends.map(row => row.text)).toEqual([...kept, "One too many"]);
+    await expect(messageStatus(page)).toBeHidden();
+    await expect(composer).toHaveValue("");
+  });
 });
 
 test("HUB-J12 messages from the old store survive a failed move and still send (cas-658c65f5)", journeyPart, async ({ page, journey }) => {
@@ -266,9 +277,14 @@ test("HUB-J12 messages from the old store survive a failed move and still send (
   queue[0]!.text = "x".repeat(63_997 - JSON.stringify(queue).length);
   await journey.stage("Browser storage refuses the move: the originals stay and the page says so", async () => {
     await page.addInitScript(() => {
-      const put = IDBObjectStore.prototype.put;
+      // A full disk aborts the transaction after its writes were accepted; put itself does not throw.
+      const put = IDBObjectStore.prototype.put, aborted = new WeakSet<IDBTransaction>();
       IDBObjectStore.prototype.put = function (value, key) {
-        if (this.name === "sends" && sessionStorage.getItem("refuse-sends")) throw new DOMException("Full", "QuotaExceededError");
+        const tx = this.transaction;
+        if (this.name === "sends" && sessionStorage.getItem("refuse-sends") && !aborted.has(tx)) {
+          aborted.add(tx);
+          queueMicrotask(() => tx.abort());
+        }
         return key === undefined ? put.call(this, value) : put.call(this, value, key);
       };
     });

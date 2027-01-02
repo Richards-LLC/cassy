@@ -1,4 +1,4 @@
-import { IDBFactory, IDBDatabase } from "fake-indexeddb";
+import { IDBFactory, IDBDatabase, IDBObjectStore } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { CommanderJournal, deliveryScope, DELIVERY_DB, type CredentialFence, type DeliveryScope, type StoredReply } from "./commander-journal";
 import type { PendingSend } from "./conversation-store";
@@ -571,8 +571,14 @@ describe("atomic Commander journal", () => {
     const queue = [{ ...send("on-wire"), state: "sending" as const, text: "" }, send("waiting")];
     queue[0].text = "x".repeat(length - JSON.stringify(queue).length);
     expect(JSON.stringify(queue)).toHaveLength(length);
-    const unavailable = new CommanderJournal(undefined, async () => fence, () => 1_000, false);
-    expect(await unavailable.importLegacy(scope, queue, fence), "the caller must keep the originals").toBe("not-saved");
+    const put = IDBObjectStore.prototype.put;
+    const full = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(function (this: IDBObjectStore, value, key) {
+      queueMicrotask(() => this.transaction.abort());
+      return put.call(this, value, key);
+    });
+    expect(await a.importLegacy(scope, queue, fence), "the caller must keep the originals").toBe("not-saved");
+    full.mockRestore();
+    expect((await b.read(scope)).sends, "an aborted move leaves no partial copy").toEqual([]);
     expect(await a.importLegacy(scope, queue, fence)).toBe("kept");
     expect((await b.read(scope)).sends.map(({ id, state }) => [id, state])).toEqual([["on-wire", "unconfirmed"], ["waiting", "held"]]);
     expect(await dispatchAll(make(), ["on-wire", "waiting"])).toEqual(["waiting"]);

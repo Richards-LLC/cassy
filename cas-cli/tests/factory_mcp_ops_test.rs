@@ -4009,6 +4009,90 @@ async fn cas_a736_worker_status_reconciles_the_full_terminal_relay_backlog() {
     );
 }
 
+/// cas-e5de0de6: a new supervisor saw a prior session's worker deaths after
+/// their tasks closed, each advertising an acknowledgement that was refused.
+#[tokio::test]
+async fn cas_e5de_prior_session_death_relays_advertise_only_usable_actions() {
+    let guard = EnvGuard::set(&[("CAS_FACTORY_SESSION", "current-session")]);
+    let env = FactoryTestEnv::with_agent_id_and_env("current-sup", Some(guard));
+    let mut supervisor = Agent::new("current-sup".to_string(), "lead".to_string());
+    supervisor.role = AgentRole::Supervisor;
+    supervisor.factory_session = Some("current-session".to_string());
+    env.agent_store().register(&supervisor).expect("register supervisor");
+
+    let queue = env.prompt_queue();
+    let durable = cas::store::open_supervisor_queue_store(&env.cas_root).expect("durable queue");
+    let notify = |owner: &str| {
+        durable
+            .notify(owner, "worker_died", "{}", cas_store::NotificationPriority::Critical)
+            .expect("durable death")
+    };
+    // Keep durable IDs clear of the prompt IDs, as in the incident.
+    for _ in 0..10 {
+        notify("operator");
+    }
+    let death = |task_id: &str, status: TaskStatus, owner: &str, session: &str| {
+        let mut task = Task::new(task_id.to_string(), task_id.to_string());
+        task.status = status;
+        env.task_store().add(&task).expect("add task");
+        let id = notify(owner);
+        let prompt = queue
+            .enqueue_full(
+                &format!("lifecycle-wake:worker-died:{id}"),
+                "supervisor",
+                &format!(
+                    "<worker-died worker_id=\"w-{id}\" worker_name=\"worker-{id}\" incident=\"i-{id}\" notification_id=\"{id}\">\nHeld at death: {task_id}\nParked back to Open: none\n</worker-died>"
+                ),
+                Some(session),
+                Some(&format!("worker died: worker-{id}")),
+                None,
+            )
+            .expect("enqueue death relay");
+        queue.mark_suppressed(prompt, Some("supervisor gone")).expect("suppress relay");
+        (id, prompt)
+    };
+    let (finished, finished_prompt) = death("cas-finished", TaskStatus::Closed, "prior-sup", "prior-session");
+    let (unfinished, unfinished_prompt) =
+        death("cas-unfinished", TaskStatus::Open, "prior-sup", "prior-session");
+    let (current, current_prompt) =
+        death("cas-current", TaskStatus::Open, "current-sup", "current-session");
+
+    let ack_hint = |id: i64| format!("message_ack notification_id={id}`");
+    let acked = |prompt| queue.queued_prompt(prompt).unwrap().unwrap().acked_at.is_some();
+    for (aged, detail) in [(false, false), (false, true), (true, false), (true, true), (true, false)] {
+        if aged {
+            rusqlite::Connection::open(env.cas_root.join("cas.db"))
+                .unwrap()
+                .execute(
+                    "UPDATE prompt_queue SET created_at = ?1",
+                    [(chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339()],
+                )
+                .unwrap();
+        }
+        let mut request = factory_req("worker_status");
+        request.detail = Some(detail);
+        let text = get_text(
+            &env.service.factory_request(Parameters(request)).await.expect("worker_status"),
+        );
+        assert!(!text.contains(&format!("worker-{finished}")), "aged={aged} detail={detail}: {text}");
+        assert!(text.contains("cas-unfinished"), "aged={aged} detail={detail}: {text}");
+        assert!(!text.contains(&ack_hint(unfinished)), "aged={aged} detail={detail}: {text}");
+        assert!(text.contains(&ack_hint(current)), "aged={aged} detail={detail}: {text}");
+    }
+
+    assert!(acked(finished_prompt), "a finished death from an ended session still reconciles");
+
+    let acknowledge = |id: i64| {
+        let mut request = coord_req("message_ack");
+        request.notification_id = Some(id);
+        env.service.coordination(Parameters(request))
+    };
+    assert!(acknowledge(unfinished).await.is_err(), "another session's relay stays refused");
+    acknowledge(current).await.expect("the advertised acknowledgement works");
+    assert!(!acked(unfinished_prompt));
+    assert!(acked(current_prompt));
+}
+
 #[tokio::test]
 async fn test_worker_status_shows_agents() {
     // Acquire env mutex to prevent concurrent tests from setting CAS_AGENT_ROLE=supervisor

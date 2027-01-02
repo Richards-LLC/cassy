@@ -162,37 +162,48 @@ pub(super) fn format_assigned_task_info(
 /// problem is a banner people learn to skip, and this one has to be believed
 /// the one time it fires.
 ///
-/// Pure over its input so the wording and the empty case are unit-testable
-/// without a daemon, a queue, or a clock.
-pub(super) fn format_undelivered_relay_section(rows: &[cas_store::UndeliveredLifecycleRelay]) -> String {
-    format_undelivered_relay_section_at(rows, chrono::Utc::now())
+/// Queue and task lookups come in through [`RelayReader`], so the wording and
+/// the empty case are unit-testable without a daemon, a queue, or a clock.
+pub(super) fn format_undelivered_relay_section(
+    rows: &[cas_store::UndeliveredLifecycleRelay],
+    reader: &RelayReader<'_>,
+) -> String {
+    format_undelivered_relay_detail_at(rows, chrono::Utc::now(), false, reader)
 }
 
-/// [`format_undelivered_relay_section`] at a given time (cas-5871).
-pub(super) fn format_undelivered_relay_section_at(
-    rows: &[cas_store::UndeliveredLifecycleRelay],
-    now: chrono::DateTime<chrono::Utc>,
-) -> String {
-    format_undelivered_relay_detail_at(rows, now, false)
+/// What the session reading `worker_status` knows about a relay.
+pub(super) struct RelayReader<'a> {
+    /// The task is closed or cancelled. An unreadable task is not terminal.
+    pub task_terminal: &'a dyn Fn(&str) -> bool,
+    /// `message_ack` on this relay would succeed for the reader.
+    pub can_acknowledge: &'a dyn Fn(&cas_store::UndeliveredLifecycleRelay) -> bool,
+}
+
+/// Unfinished tasks a worker-death relay names; `None` for other relays.
+fn unfinished_death_tasks(
+    row: &cas_store::UndeliveredLifecycleRelay,
+    reader: &RelayReader<'_>,
+) -> Option<Vec<String>> {
+    let envelope = crate::prompt_revalidation::parse_worker_died_envelope(&row.prompt)?;
+    let mut tasks = envelope.held_tasks;
+    tasks.extend(envelope.recovered_tasks);
+    tasks.extend(envelope.preserved_delivery_tasks);
+    tasks.sort();
+    tasks.dedup();
+    tasks.retain(|task| !(reader.task_terminal)(task));
+    Some(tasks)
 }
 
 pub(super) fn format_undelivered_relay_detail_at(
     rows: &[cas_store::UndeliveredLifecycleRelay],
     now: chrono::DateTime<chrono::Utc>,
     detail: bool,
+    reader: &RelayReader<'_>,
 ) -> String {
     let stale_before = now - chrono::Duration::hours(24);
     let actionable = rows
         .iter()
-        .filter(|row| {
-            crate::prompt_revalidation::parse_worker_died_envelope(&row.prompt).is_none_or(
-                |envelope| {
-                    !envelope.held_tasks.is_empty()
-                        || !envelope.recovered_tasks.is_empty()
-                        || !envelope.preserved_delivery_tasks.is_empty()
-                },
-            )
-        })
+        .filter(|row| unfinished_death_tasks(row, reader).is_none_or(|tasks| !tasks.is_empty()))
         .collect::<Vec<_>>();
     if actionable.is_empty() {
         return String::new();
@@ -211,11 +222,10 @@ pub(super) fn format_undelivered_relay_detail_at(
             .summary
             .as_deref()
             .unwrap_or("task lifecycle transition");
+        let can_acknowledge = (reader.can_acknowledge)(row);
         let acknowledge = row
-            .source
-            .rsplit(':')
-            .next()
-            .and_then(|id| id.parse::<i64>().ok())
+            .notification_id()
+            .filter(|_| can_acknowledge)
             .map(|id| {
                 format!(
                     "; after reconciling: `coordination action=message_ack notification_id={id}`"
@@ -231,9 +241,22 @@ pub(super) fn format_undelivered_relay_detail_at(
         if let Some(hold_detail) = &row.detail {
             out.push_str(&format!("    {hold_detail}\n"));
         }
+        if let Some(tasks) = unfinished_death_tasks(row, reader) {
+            out.push_str(&format!("    unfinished: {}\n", tasks.join(", ")));
+        }
+        if !can_acknowledge {
+            out.push_str(&format!(
+                "    from session {}; this session cannot acknowledge it. Continue from the task.\n",
+                row.factory_session.as_deref().unwrap_or("unknown"),
+            ));
+        }
         if detail {
             let next = if row.processed_at.is_some() {
-                "reconcile the pending work and acknowledge this relay".to_string()
+                if can_acknowledge {
+                    "reconcile the pending work and acknowledge this relay".to_string()
+                } else {
+                    "reconcile the pending work".to_string()
+                }
             } else if let Some(at) = row.next_attempt_at {
                 format!("recheck {}", at.to_rfc3339())
             } else {
@@ -252,7 +275,8 @@ pub(super) fn format_undelivered_relay_detail_at(
         const STALE_ACK_HINTS: usize = 5;
         let ack_ids = stale
             .iter()
-            .filter_map(|row| row.source.rsplit(':').next()?.parse::<i64>().ok())
+            .filter(|row| (reader.can_acknowledge)(row))
+            .filter_map(|row| row.notification_id())
             .collect::<Vec<_>>();
         let mut acks = ack_ids
             .iter()
@@ -263,7 +287,7 @@ pub(super) fn format_undelivered_relay_detail_at(
             acks.push(format!("and {} more", ack_ids.len() - STALE_ACK_HINTS));
         }
         out.push_str(&format!(
-            "  + {} older than 24 h (oldest {}), not listed. Check each task, then clear it{}\n",
+            "  + {} older than 24 h (oldest {}), not listed. Check each task{}\n",
             stale.len(),
             stale
                 .iter()
@@ -272,11 +296,27 @@ pub(super) fn format_undelivered_relay_detail_at(
                 .map(|at| at.format("%Y-%m-%d").to_string())
                 .unwrap_or_default(),
             if acks.is_empty() {
-                " with `message_ack` on its relay".to_string()
+                " (`factory action=worker_status detail=true` lists them)".to_string()
             } else {
-                format!(": {}", acks.join(", "))
+                format!(", then clear it: {}", acks.join(", "))
             }
         ));
+        const STALE_TASKS: usize = 10;
+        let mut tasks = stale
+            .iter()
+            .filter_map(|row| unfinished_death_tasks(row, reader))
+            .flatten()
+            .collect::<Vec<_>>();
+        tasks.sort();
+        tasks.dedup();
+        if !tasks.is_empty() {
+            let more = tasks.len().saturating_sub(STALE_TASKS);
+            tasks.truncate(STALE_TASKS);
+            if more > 0 {
+                tasks.push(format!("and {more} more"));
+            }
+            out.push_str(&format!("    unfinished: {}\n", tasks.join(", ")));
+        }
     }
     out.push_str(
         "  These lanes may still be waiting on you. Open each task directly \

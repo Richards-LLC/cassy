@@ -211,6 +211,12 @@ fn launched_pty_can_be_shutdown_by_name_or_spawn_request_id_before_registration(
     assert_eq!(by_request_id[0].id, 491);
 }
 
+/// A reader that owns every relay and whose tasks are all unfinished.
+const RELAY_OWNER: RelayReader<'static> = RelayReader {
+    task_terminal: &|_| false,
+    can_acknowledge: &|_| true,
+};
+
 /// cas-7787 (GH #160), acceptance criterion 3: a lost relay must be LOUD
 /// in `worker_status`, naming the task, and must never let the supervisor
 /// read the absence of a message as "nothing needs me".
@@ -218,7 +224,7 @@ fn launched_pty_can_be_shutdown_by_name_or_spawn_request_id_before_registration(
 fn an_undelivered_relay_is_named_in_worker_status() {
     let out = format_undelivered_relay_section(&[lost_relay(
         "task_awaiting_merge: cas-fe23 (2026-08-07T18:51:51Z)",
-    )]);
+    )], &RELAY_OWNER);
 
     assert!(out.contains("cas-fe23"), "must name the task: {out}");
 
@@ -239,19 +245,21 @@ fn relays_older_than_a_day_are_counted_not_listed_cas_5871() {
     older.source = "lifecycle-wake:2903".to_string();
     older.prompt_id += 1;
     let fresh = lost_relay("task_awaiting_merge: cas-fe23 (2026-10-16T02:00:00Z)");
-    let out = format_undelivered_relay_section_at(&[fresh, old, older], now);
+    let out = format_undelivered_relay_detail_at(&[fresh, old, older], now, false, &RELAY_OWNER);
     assert!(out.contains("cas-fe23"), "a recent relay is listed: {out}");
     assert!(!out.contains("kind-owl-50"), "an old relay is not listed: {out}");
     assert!(regex::Regex::new(r"\b2\b").unwrap().is_match(&out));
     assert!(out.contains("2904") && out.contains("2903"), "{out}");
 
-    let only_old = format_undelivered_relay_section_at(
+    let only_old = format_undelivered_relay_detail_at(
         &[{
             let mut row = lost_relay("CI FAILED: factory/kind-owl-50 (e528)");
             row.created_at = now - chrono::Duration::days(2);
             row
         }],
         now,
+        false,
+        &RELAY_OWNER,
     );
     assert!(regex::Regex::new(r"\b1\b").unwrap().is_match(&only_old));
     assert!(!only_old.contains("kind-owl-50"), "{only_old}");
@@ -270,7 +278,7 @@ fn the_stale_relay_hint_is_capped_cas_5871() {
             row
         })
         .collect::<Vec<_>>();
-    let out = format_undelivered_relay_section_at(&rows, now);
+    let out = format_undelivered_relay_detail_at(&rows, now, false, &RELAY_OWNER);
     assert_eq!(rows.iter().filter(|row| out.contains(row.source.rsplit(':').next().unwrap())).count(), 5);
     assert!(regex::Regex::new(r"\b75\b").unwrap().is_match(&out));
     assert!(regex::Regex::new(r"\b80\b").unwrap().is_match(&out));
@@ -281,7 +289,7 @@ fn the_stale_relay_hint_is_capped_cas_5871() {
 /// has to be believed the single time it fires.
 #[test]
 fn no_undelivered_relays_renders_nothing() {
-    assert!(format_undelivered_relay_section(&[]).is_empty());
+    assert!(format_undelivered_relay_section(&[], &RELAY_OWNER).is_empty());
 }
 
 #[test]
@@ -293,7 +301,7 @@ fn relay_banner_states_the_true_total_beyond_its_display_cap() {
             row
         })
         .collect::<Vec<_>>();
-    let rendered = format_undelivered_relay_section(&rows);
+    let rendered = format_undelivered_relay_section(&rows, &RELAY_OWNER);
     assert!(regex::Regex::new(r"\b12\b[\s\S]*\b10\b").unwrap().is_match(&rendered));
 }
 
@@ -312,7 +320,7 @@ fn task_free_worker_death_is_not_an_undelivered_lane_warning() {
     );
 
     assert!(
-        format_undelivered_relay_section(&[informational]).is_empty(),
+        format_undelivered_relay_section(&[informational], &RELAY_OWNER).is_empty(),
         "a death envelope with no held or recovered tasks cannot represent a waiting lane"
     );
 }

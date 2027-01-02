@@ -218,6 +218,46 @@ pub(super) fn ack_linked_notice(
 }
 
 impl CasService {
+    /// Whether `message_ack` on a relay's printed ID would succeed for the
+    /// calling agent. Uses the same ownership checks as `acknowledge_one` and
+    /// writes nothing; any lookup failure answers no.
+    pub(in crate::tools::service) fn relay_ack_authorizer(
+        &self,
+    ) -> impl Fn(&cas_store::UndeliveredLifecycleRelay) -> bool + '_ {
+        let context = (|| {
+            let id = self.inner.get_registered_agent_id_read_only().ok()?;
+            let agents = self.inner.open_agent_store().ok()?;
+            let caller = agents.get(&id).ok()?;
+            let durable = crate::store::open_supervisor_queue_store(&self.inner.cas_root).ok()?;
+            (caller.role == cas_types::AgentRole::Supervisor).then_some((agents, caller, durable))
+        })();
+        move |relay| {
+            let (Some((agents, caller, durable)), Some(id)) = (&context, relay.notification_id())
+            else {
+                return false;
+            };
+            let addressed = (relay.target == "supervisor" || relay.target == caller.name)
+                && relay
+                    .factory_session
+                    .as_ref()
+                    .is_none_or(|session| caller.factory_session.as_ref() == Some(session));
+            match durable.get(id) {
+                Ok(None) => addressed,
+                Ok(Some(notice)) => {
+                    (addressed || !linked_notice_dedupe_keys(&notice).is_empty())
+                        && durable_notice_owned_by_supervisor(
+                            &self.inner.cas_root,
+                            agents.as_ref(),
+                            &notice,
+                            caller,
+                        )
+                        .unwrap_or(false)
+                }
+                Err(_) => false,
+            }
+        }
+    }
+
     pub(in crate::tools::service) async fn queue_notify(
         &self,
         req: AgentRequest,

@@ -625,6 +625,14 @@ pub struct UndeliveredLifecycleRelay {
     pub operator_alert_id: Option<i64>,
 }
 
+impl UndeliveredLifecycleRelay {
+    /// Durable notification ID printed for acknowledgement, from the numeric
+    /// suffix of `source`. CI and other keyed relays have none.
+    pub fn notification_id(&self) -> Option<i64> {
+        self.source.rsplit(':').next()?.parse().ok()
+    }
+}
+
 /// A pending queue row that has spent real transport attempts (cas-94a1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetriedPrompt {
@@ -1621,6 +1629,19 @@ const RELAY_SESSION_ENDED_SQL: &str = "NULLIF(factory_session, '') IS NOT NULL
              AND agents.status <> 'shutdown'
        )";
 
+/// ... and which is not a worker death naming an unfinished task. Matches whole
+/// IDs in the envelope's comma-separated task lines.
+const RELAY_NO_UNFINISHED_DEATH_TASK_SQL: &str = "NOT (
+           substr(prompt_queue.prompt, 1, 13) = '<worker-died '
+           AND EXISTS (
+               SELECT 1 FROM tasks
+               WHERE status NOT IN ('closed', 'cancelled')
+                 AND instr(
+                     replace(replace(prompt_queue.prompt, char(10), ', '), ': ', ', '),
+                     ', ' || tasks.id || ', ') > 0
+           )
+       )";
+
 /// A message whose body starts with this line (after an optional
 /// `[CAS reply: …]` first line) does not wake its recipient. cas-cli's
 /// `supervisor_message_wakes::QUIET` is this constant.
@@ -1989,7 +2010,7 @@ impl SqlitePromptQueueStore {
     fn reconcile_relays(&self, task_closed: bool, session_ended: bool) -> Result<usize> {
         let cutoff = (Utc::now() - chrono::Duration::seconds(ENDED_SESSION_RELAY_AGE_SECS))
             .to_rfc3339();
-        let (task_closed, session_ended) = {
+        let (task_closed, session_ended, session_ended_sql) = {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tasks_exist: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tasks')",
@@ -1999,6 +2020,11 @@ impl SqlitePromptQueueStore {
             // Without a registry there is no evidence a session ended.
             let session_ended = session_ended && agents_table_exists(&conn)?;
             let task_closed = task_closed && tasks_exist;
+            let session_ended_sql = if tasks_exist {
+                format!("{RELAY_SESSION_ENDED_SQL} AND {RELAY_NO_UNFINISHED_DEATH_TASK_SQL}")
+            } else {
+                RELAY_SESSION_ENDED_SQL.to_string()
+            };
             let due = |condition: &str, bind_cutoff: bool| -> Result<bool> {
                 let sql = format!(
                     "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE {TERMINAL_UNACKED_RELAY_SQL} AND {condition})"
@@ -2011,7 +2037,8 @@ impl SqlitePromptQueueStore {
             };
             (
                 task_closed && due(RELAY_TASK_CLOSED_SQL, false)?,
-                session_ended && due(RELAY_SESSION_ENDED_SQL, true)?,
+                session_ended && due(&session_ended_sql, true)?,
+                session_ended_sql,
             )
         };
         if !task_closed && !session_ended {
@@ -2037,7 +2064,7 @@ impl SqlitePromptQueueStore {
                     &format!(
                         "UPDATE prompt_queue
                          SET acked_at = ?, acked_via = 'session_ended_reconciled'
-                         WHERE {TERMINAL_UNACKED_RELAY_SQL} AND {RELAY_SESSION_ENDED_SQL}"
+                         WHERE {TERMINAL_UNACKED_RELAY_SQL} AND {session_ended_sql}"
                     ),
                     params![now, cutoff],
                 )?;
@@ -17616,6 +17643,32 @@ mod tests {
         let kept = store.queued_prompt(ended_terminal).unwrap().unwrap();
         assert!(kept.acked_at.is_some(), "the forensic row is kept, only reconciled");
         assert_eq!(store.reconcile_lifecycle_relays().unwrap(), 0, "once, and nothing else due");
+
+        let tasks = SqliteTaskStore::open(temp.path()).unwrap();
+        tasks.init().unwrap();
+        for (id, status) in [
+            ("cas-12", TaskStatus::Open),
+            ("cas-123", TaskStatus::Closed),
+            ("cas-45", TaskStatus::Open),
+        ] {
+            let mut task = Task::new(id.into(), id.into());
+            task.status = status;
+            tasks.add(&task).unwrap();
+        }
+        let death = |held: &str, parked: &str| {
+            let id = relay("ended-session", true, old);
+            crate::shared_db::lock_connection(&store.conn).unwrap().execute(
+                "UPDATE prompt_queue SET prompt = ?1 WHERE id = ?2",
+                params![format!("<worker-died worker_id=\"w\">\nHeld at death: {held}\nParked back to Open: {parked}\n</worker-died>"), id],
+            ).unwrap();
+            id
+        };
+        let finished = death("cas-123", "none");
+        let unfinished = death("cas-123, cas-45", "cas-45");
+        assert_eq!(store.reconcile_lifecycle_relays().unwrap(), 1);
+        let acked = |id| store.queued_prompt(id).unwrap().unwrap().acked_at.is_some();
+        assert!(acked(finished), "an open task with a shorter ID does not hold it");
+        assert!(!acked(unfinished));
     }
 
     #[test]

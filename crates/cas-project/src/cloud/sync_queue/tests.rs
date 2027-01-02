@@ -2130,8 +2130,6 @@ fn conflict_journal_keeps_a_bounded_history_per_entity() {
 }
 
 /// cassy#3087: the queued text of a refused upload can be older than the task.
-/// The task row decides when a parked row is asked for again, once per status,
-/// and the rebuilt text decides whether it leaves with this pull.
 #[test]
 fn a_parked_task_is_replayed_once_per_local_status_and_settles_on_its_rebuilt_text() {
     use crate::cloud::sync_queue::PulledBase;
@@ -2143,25 +2141,44 @@ fn a_parked_task_is_replayed_once_per_local_status_and_settles_on_its_rebuilt_te
     let text = |task: &Task| serde_json::to_string(task).unwrap();
     queue.enqueue(EntityType::Task, &task.id, SyncOperation::Upsert, Some(&text(&task))).unwrap();
     let row = || queue.list_all(1).unwrap().remove(0);
-    queue.park_failed(row().id, "refused", 5).unwrap();
-    queue.record_row_outcome(row().id, "rejected", Some("revision_conflict")).unwrap();
+    let refuse = || {
+        queue.park_failed(row().id, "refused", 5).unwrap();
+        queue.record_row_outcome(row().id, "rejected", Some("revision_conflict")).unwrap();
+    };
+    refuse();
     let replay = || queue.revision_conflicts(EntityType::Task, None, "p", 5).unwrap()[0].1;
-    let park = || queue.park_revision_conflicts(EntityType::Task, "cas-stale", None, 5).unwrap();
+    let asked = || queue.refused_task_statuses(None).unwrap().remove("cas-stale");
+    let park = |asked_in: Option<String>| {
+        queue.park_revision_conflicts(EntityType::Task, "cas-stale", None, 5, asked_in.as_deref()).unwrap()
+    };
 
     assert!(!replay(), "an incremental pull comes first for an open task");
-    park();
+    park(None);
     assert!(replay(), "the incremental pull did not settle it");
-    park();
-    assert!(!replay(), "nothing changed since it was parked");
+    let asked_open = asked();
     task.status = TaskStatus::Closed;
     tasks.update(&task).unwrap();
     assert!(row().payload.unwrap().contains(r#""status":"open""#));
-    assert!(replay(), "closed here after it was parked");
-    park();
+    park(asked_open);
+    assert!(replay(), "closed while the full inventory for the open task was on its way");
+    park(None);
+    assert!(replay(), "an incremental pull answers for no status");
+    park(asked());
     assert!(!replay(), "the close was replayed already");
+    park(None);
+    assert!(!replay(), "an incremental pull keeps the recorded inventory");
 
-    queue.reconcile_pulled_revision(
-        EntityType::Task, &task.id, None, Some(8), 5, PulledBase::Refused, |_| Ok(text(&task)),
-    ).unwrap();
-    assert_eq!((row().last_outcome.as_deref(), row().retry_count), (Some("reconciled"), 0));
+    let settle = |task: &Task, replay_park| {
+        queue.reconcile_pulled_revision(
+            EntityType::Task, "cas-stale", None, Some(8), 5, PulledBase::Refused, replay_park,
+            |_| Ok(text(task)),
+        ).unwrap();
+        row().last_outcome
+    };
+    assert_eq!(settle(&task, false).as_deref(), Some("reconciled"));
+    task.status = TaskStatus::Blocked;
+    refuse();
+    assert_eq!(settle(&task, false), None, "the replaced text was closed, the rebuilt one is active");
+    refuse();
+    assert_eq!(settle(&task, true).as_deref(), Some("reconciled"), "a settled park");
 }

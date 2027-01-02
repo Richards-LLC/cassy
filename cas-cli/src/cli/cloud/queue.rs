@@ -466,8 +466,6 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
                             fmt.write_raw(&format!("      {}\n", crate::cloud::syncer::push_reason_hint(reason)))?;
                         }
                     }
-                    // Retrying a refused revision would resend the stale text:
-                    // only a pull rebuilds the payload and moves its base.
                     if item.last_reason.as_deref() == Some("revision_conflict")
                         || item.last_outcome.as_deref() == Some("reconciliation_required")
                     {

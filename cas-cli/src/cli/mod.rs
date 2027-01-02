@@ -787,13 +787,17 @@ pub fn human_error_message(error: &anyhow::Error) -> String {
         .to_owned()
 }
 
-/// Read-only factory daemon admission, called before process-wide startup
-/// logging/telemetry and again for library callers of `run`.
+/// Read-only admission for factory daemons and guarded store writes, called
+/// before process-wide startup logging/telemetry and again for library callers
+/// of `run`.
 pub fn validate_process_startup(cli: &Cli) -> anyhow::Result<()> {
     if let Some(Commands::Factory(args)) = &cli.command
-        && let Some(factory::FactoryCommands::Daemon { session, cwd, .. }) = &args.command
+        && let Some(factory::FactoryCommands::Daemon(factory::DaemonArgs { session, cwd, .. })) = &args.command
     {
         crate::ui::factory::validate_daemon_start(session, cwd)?;
+    }
+    if let Some((command, choice)) = command_store_guard(&cli.command) {
+        store_choice::explicit_root(command, choice)?;
     }
     Ok(())
 }
@@ -1063,7 +1067,7 @@ pub fn memoize_git_probes_for_command(command: &Option<Commands>) {
     if hook {
         crate::git_memo::enable_for_process();
     } else if matches!(command, Some(Commands::Factory(args))
-        if args.command.is_none() || matches!(args.command, Some(factory::FactoryCommands::Daemon { .. })))
+        if args.command.is_none() || matches!(args.command, Some(factory::FactoryCommands::Daemon(_))))
     {
         crate::git_memo::enable_bounded_for_daemon();
     } else if matches!(command, Some(Commands::Serve(_)))

@@ -709,9 +709,36 @@ fn excerpt_ask(text: &str) -> String {
 }
 
 const OPERATOR_ACKS: &[&str] = &[
-    "ok", "okay", "k", "yes", "yep", "yeah", "sure", "thanks", "thank you", "thx", "ty",
-    "got it", "sounds good", "cool", "go", "go ahead", "no", "nope", "👍", "🙏", "✅", "👌",
+    "ok", "okay", "k", "yes", "yep", "yeah", "sure",
+    "got it", "sounds good", "go", "go ahead", "no", "nope", "👍", "✅", "👌",
 ];
+
+/// Reactions that carry neither a request nor a decision.
+const OPERATOR_REACTIONS: &[&str] = &[
+    "thanks", "thank you", "thx", "ty", "cool", "nice", "sweet", "excellent", "awesome",
+    "love it", "i love it", "i love that", "lol", "haha", ":)", "<3", "🙏", "❤️", "🎉", "🔥", "😂",
+];
+
+/// Commands that only drive the harness session. Any other slash command may
+/// be a skill the operator asked for, so it stays an open ask.
+const SESSION_COMMANDS: &[&str] = &[
+    "clear", "compact", "config", "context", "cost", "effort", "exit", "finish", "login",
+    "logout", "mcp", "model", "quit", "resume", "status", "usage",
+];
+
+/// Operator input with nothing to resolve: a harness session command (typed or
+/// as its transcript markup) or a bare reaction. History keeps it; it never
+/// becomes an open ask.
+pub fn is_session_noise(text: &str) -> bool {
+    let text = collapse_ws(strip_cas_reply_prefix(text)).to_lowercase();
+    let command = if text.starts_with("<command-") {
+        text.split_once("<command-name>/").and_then(|(_, rest)| rest.split('<').next())
+    } else {
+        text.strip_prefix('/')
+    };
+    command.is_some_and(|name| SESSION_COMMANDS.contains(&name.trim()))
+        || OPERATOR_REACTIONS.contains(&text.trim_end_matches(['.', '!']))
+}
 
 fn dedup_trailing_consonant(word: &mut String) {
     let bytes = word.as_bytes();
@@ -1845,7 +1872,8 @@ fn merge_operator_asks(
             continue;
         }
         let key = ask_key_from_value(&cand.value);
-        if key.is_empty() {
+        // Receipts written before this filter can still carry noise.
+        if key.is_empty() || is_session_noise(&key) {
             continue;
         }
         let at = cand.value["at"].as_str().unwrap_or_default();

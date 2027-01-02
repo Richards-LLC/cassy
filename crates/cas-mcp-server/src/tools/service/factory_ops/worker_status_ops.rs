@@ -439,10 +439,23 @@ impl CasService {
                 }.unwrap_or_default()
             })
             .unwrap_or_default();
-        let undelivered_section = if req.detail.unwrap_or(false) {
-            format_undelivered_relay_detail_at(&undelivered_relays, chrono::Utc::now(), true)
-        } else {
-            format_undelivered_relay_section(&undelivered_relays)
+        let undelivered_section = {
+            let relay_tasks = self.inner.open_task_store().ok();
+            let can_acknowledge = self.relay_ack_authorizer();
+            let relay_reader = RelayReader {
+                task_terminal: &|id| {
+                    relay_tasks
+                        .as_ref()
+                        .and_then(|tasks| tasks.get(id).ok())
+                        .is_some_and(|task| task.is_terminal())
+                },
+                can_acknowledge: &can_acknowledge,
+            };
+            if req.detail.unwrap_or(false) {
+                format_undelivered_relay_detail_at(&undelivered_relays, chrono::Utc::now(), true, &relay_reader)
+            } else {
+                format_undelivered_relay_section(&undelivered_relays, &relay_reader)
+            }
         };
 
         let now = chrono::Utc::now();

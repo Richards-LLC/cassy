@@ -62,7 +62,7 @@ fn cli_and_commander_initial_workers_use_the_stock_model_under_every_supervisor(
 
         let args = crate::hub::server::factory_daemon_args(project.path(), "demo", 2, cli.into());
         let flags: Vec<_> = args[1..].iter().map(|arg| arg.to_str().unwrap()).collect();
-        let Some(FactoryCommands::Daemon { supervisor_cli, worker_cli, .. }) =
+        let Some(FactoryCommands::Daemon(DaemonArgs { supervisor_cli, worker_cli, .. })) =
             parse_factory_flags(&flags).command else { panic!("expected daemon") };
         assert_eq!(supervisor_cli.as_deref(), Some(name));
         assert_eq!(worker_cli, None);

@@ -114,9 +114,13 @@ struct Supervisor {
 #[derive(Serialize)]
 struct Recovery {
     calls: usize,
+    /// The refused operation itself later succeeded.
     recovered: usize,
+    /// A later success that may be a different operation; outside `minutes` and tokens.
+    estimated: usize,
     unresolved: usize,
     minutes: Distribution,
+    estimated_minutes: Distribution,
     completed_turn_tokens: Tokens,
     boundary_turns: usize,
     missing_context: usize,
@@ -173,6 +177,8 @@ pub(super) struct TimeSinks {
     peer_latency: Measure<Peers>,
     delivery_reason_minutes: Measure<delivery_reasons::DeliveryReasons>,
     tokens_per_shipped_fix: Measure<Shipped>,
+    /// Turns in the window recorded by this project's other machines: in the cost views only.
+    synced_turns_outside_host_timing: usize,
     top_five: Vec<Sink>,
     ranking_scope: &'static str,
     #[serde(flatten)]
@@ -228,12 +234,21 @@ pub(super) fn build(
     db: &Connection,
     mut events: Vec<QualityEvent>,
     agents: &[Agent],
-    since: Time,
-    until: Time,
+    roles: &BTreeMap<String, AgentRole>,
+    (since, until): Span,
 ) -> Result<TimeSinks> {
-    let canonical = crate::cloud::canonical_id_from_config_toml(root);
-    events.retain(|e| e.occurred_at < until && (!e.from_cloud || canonical.as_ref() == Some(&e.project_id)));
+    // Import stores this project's synced rows under the empty project key. Cost
+    // views count all of them; timing views join this host's agents and leases,
+    // so they read only the rows recorded here.
+    events.retain(|e| e.occurred_at < until && e.project_id.is_empty());
+    let mut project_events = events.clone();
+    drop_superseded(&mut project_events);
+    events.retain(|e| !e.from_cloud);
     drop_superseded(&mut events);
+    let synced_turns_outside_host_timing = project_events
+        .iter()
+        .filter(|e| e.from_cloud && e.occurred_at >= since && matches!(e.payload, QualityPayload::Turn { .. }))
+        .count();
     let window = events.iter().filter(|e| e.occurred_at >= since);
     let mut supervisor = Supervisor::default();
     for event in window.clone() {
@@ -245,11 +260,7 @@ pub(super) fn build(
             ..
         } = &event.payload
         {
-            match agents
-                .iter()
-                .find(|a| Some(&a.id) == event.actor.as_ref())
-                .map(|a| a.role)
-            {
+            match event.actor.as_ref().and_then(|id| roles.get(id)) {
                 Some(AgentRole::Supervisor) => {
                     supervisor.turns += 1;
                     supervisor.no_op += usize::from(*no_op);
@@ -299,7 +310,7 @@ pub(super) fn build(
         missing_duration,
     };
     let phase_waterfall = measured(waterfall(db, &events, (since, until)));
-    let detail = detail::build(root, db, &events, (since, until), agents, &phase_waterfall);
+    let detail = detail::build(root, db, &events, &project_events, (since, until), (agents, roles), &phase_waterfall);
     let mut out = TimeSinks {
         phase_waterfall,
         worker_minutes: measured(workers(db, &events, agents, (since, until))),
@@ -309,7 +320,8 @@ pub(super) fn build(
         reviews,
         peer_latency: measured(peers(db, (since, until))),
         delivery_reason_minutes: measured(delivery_reasons::build(db, (since, until))),
-        tokens_per_shipped_fix: measured(shipped(db, &events, (since, until))),
+        tokens_per_shipped_fix: measured(shipped(db, &project_events, (since, until))),
+        synced_turns_outside_host_timing,
         top_five: vec![],
         ranking_scope: "Recorded wall/agent/job minutes; categories overlap and are not additive. Missing sensors are excluded.",
         detail,
@@ -369,7 +381,7 @@ pub(super) fn build(
             add(
                 format!("refusal_{code}"),
                 r.minutes.total,
-                "per-call recovery minutes, may overlap",
+                "confirmed per-call recovery minutes, may overlap",
             );
         }
     }
@@ -511,11 +523,19 @@ fn recoveries(
 ) -> Result<BTreeMap<String, Recovery>> {
     let success: BTreeMap<_, _> = observations(db, "refusal_recovered", (window.0, window.1))?
         .into_iter()
-        .map(|(id, at, _)| (id, at))
+        .map(|(id, at, payload)| {
+            let field = |key: &str| payload[key].as_str();
+            let confirmed = crate::efficiency_facts::confirms_recovery(
+                field("tool").unwrap_or_default(),
+                field("action").unwrap_or_default(),
+                field("task_id"),
+            );
+            (id, (at, confirmed))
+        })
         .collect();
     let mut stmt = db.prepare("SELECT id,entity_id,created_at,metadata FROM events WHERE event_type='gate_refused'
         AND julianday(created_at)>=julianday(?1) AND julianday(created_at)<julianday(?2) ORDER BY created_at,id")?;
-    let mut groups = BTreeMap::<String, Vec<(Time, Option<Time>, Value)>>::new();
+    let mut groups = BTreeMap::<String, Vec<(Time, Option<(Time, bool)>, Value)>>::new();
     let mut seen = BTreeSet::new();
     for row in stmt.query_map([window.0.to_rfc3339(), window.1.to_rfc3339()], |r| {
         Ok((
@@ -548,6 +568,7 @@ fn recoveries(
         .into_iter()
         .map(|(code, rows)| {
             let mut elapsed = vec![];
+            let mut estimated = vec![];
             let mut tokens = Tokens::default();
             let mut counted_turns = BTreeSet::new();
             let (mut boundary_turns, mut missing_context) = (0, 0);
@@ -557,7 +578,11 @@ fn recoveries(
                         .iter()
                         .any(|key| metadata[*key].as_str().is_none()),
                 );
-                let Some(end) = end else { continue };
+                let Some((end, confirmed)) = end else { continue };
+                if !confirmed {
+                    estimated.push(minutes((*start, *end)));
+                    continue;
+                }
                 elapsed.push(minutes((*start, *end)));
                 for event in events.iter().filter(|e| {
                     e.actor.as_deref() == metadata["actor"].as_str()
@@ -582,8 +607,10 @@ fn recoveries(
                 Recovery {
                     calls: rows.len(),
                     recovered: elapsed.len(),
-                    unresolved: rows.len() - elapsed.len(),
+                    estimated: estimated.len(),
+                    unresolved: rows.len() - elapsed.len() - estimated.len(),
                     minutes: Distribution::from(elapsed),
+                    estimated_minutes: Distribution::from(estimated),
                     completed_turn_tokens: tokens,
                     boundary_turns,
                     missing_context,
@@ -1018,7 +1045,7 @@ fn shipped(db: &Connection, events: &[QualityEvent], window: Span) -> Result<Shi
         input_per_fix: denominator.map(|n| tokens.input as f64 / n),
         output_per_fix: denominator.map(|n| tokens.output as f64 / n),
         tokens,
-        coverage: "Bugs with an observed main/master merge or published release membership in this window; retained attributed turns through window end. Train-only and closed-only tasks do not prove shipping. These attributed costs are a lower bound when turns lack task attribution.",
+        coverage: "Bugs with an observed main/master merge or published release membership in this window; retained attributed turns from every synced machine through window end. Cloud turns that arrive without spend are not stored. Train-only and closed-only tasks do not prove shipping. These attributed costs are a lower bound when turns lack task attribution.",
     })
 }
 
@@ -1079,8 +1106,8 @@ pub(super) fn render(out: &mut String, value: &Measure<TimeSinks>) {
         let row = |r:&WorkerMinutes| format!("alive {:.2}; in turn {:.2}; leased out of turn {:.2}; blocked/waiting {:.2}; unassigned {:.2}",r.observed_alive,r.in_turn,r.leased_out_of_turn,r.blocked_or_waiting,r.unassigned);
         format!("fleet {}; workers {:?}; {} missing turn durations; {} open leases. {}",row(&w.fleet),w.by_worker.iter().map(|(a,r)| (a,row(r))).collect::<BTreeMap<_,_>>(),w.missing_turn_duration,w.open_lease_intervals,w.coverage)
     }));
-    let _ = writeln!(out,"  Refusal recovery: {}",s.refusal_recovery_by_code.render(|r| r.iter().map(|(code,r)| format!("{code}: {}/{} recovered, {} unresolved; minutes {}; completed-turn tokens {}/{} ({} boundary turns excluded; {} missing context)",
-        r.recovered,r.calls,r.unresolved,distribution(&r.minutes),r.completed_turn_tokens.input,r.completed_turn_tokens.output,r.boundary_turns,r.missing_context)).collect::<Vec<_>>().join("; ")));
+    let _ = writeln!(out,"  Refusal recovery: {}",s.refusal_recovery_by_code.render(|r| r.iter().map(|(code,r)| format!("{code}: {}/{} confirmed recovered, {} estimated, {} unresolved; confirmed minutes {}; estimated minutes {}; completed-turn tokens {}/{} ({} boundary turns excluded; {} missing context)",
+        r.recovered,r.calls,r.estimated,r.unresolved,distribution(&r.minutes),distribution(&r.estimated_minutes),r.completed_turn_tokens.input,r.completed_turn_tokens.output,r.boundary_turns,r.missing_context)).collect::<Vec<_>>().join("; ")));
     let _ = writeln!(
         out,
         "  Supervisor: {}",
@@ -1139,6 +1166,11 @@ pub(super) fn render(out: &mut String, value: &Measure<TimeSinks>) {
             t.coverage
         ))
     );
+    let _ = writeln!(
+        out,
+        "  Synced turns from other machines: {} in window, counted in shipped-fix and model cost only; the other turn views cover this machine",
+        s.synced_turns_outside_host_timing
+    );
     delivery_reasons::render(out, &s.delivery_reason_minutes);
     detail::render(out, &s.detail);
     let _ = writeln!(
@@ -1159,6 +1191,7 @@ mod tests {
     use super::*;
     use cas_store::{NewQualityEvent, TurnSpend, WakeChannel};
     use cas_types::{Agent, Event, EventEntityType, EventType, Task, TaskType};
+    use rmcp::model::{CallToolResult, ContentBlock};
     use serde_json::json;
 
     #[test]
@@ -1321,6 +1354,7 @@ mod tests {
             .unwrap()
             .pop()
             .unwrap();
+        let operation_ref = refusal.metadata.as_ref().unwrap()["operation_ref"].as_str().unwrap();
         crate::gates::facts::record_allowed(
             events.as_ref(),
             &["H-05"],
@@ -1336,6 +1370,7 @@ mod tests {
             "task",
             "close",
             Some(&task.id),
+            operation_ref,
             refusal.created_at + Duration::minutes(1),
         );
         crate::efficiency_facts::tool_succeeded(
@@ -1344,6 +1379,7 @@ mod tests {
             "task",
             "show",
             Some(&task.id),
+            operation_ref,
             refusal.created_at + Duration::minutes(1),
         );
         crate::efficiency_facts::tool_succeeded(
@@ -1352,6 +1388,7 @@ mod tests {
             "task",
             "close",
             Some(&task.id),
+            operation_ref,
             refusal.created_at + Duration::minutes(15),
         );
         crate::efficiency_facts::tool_succeeded(
@@ -1360,6 +1397,7 @@ mod tests {
             "task",
             "close",
             Some(&task.id),
+            operation_ref,
             refusal.created_at + Duration::minutes(20),
         );
         for (id, admitted) in [("peer-1", 4), ("peer-1", 9), ("peer-2", 9)] {
@@ -1792,5 +1830,119 @@ mod tests {
         assert!(missing["phase_boundaries"]["unavailable_sources"]["queue_enter"].is_string());
         assert!(missing["phase_boundaries"]["unavailable_sources"]["first_commit"].is_string());
         assert_eq!(missing["supervisor"]["turns"], 4);
+    }
+
+    #[test]
+    fn only_a_success_of_the_same_operation_confirms_a_refusal_recovered() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let root = crate::store::init_cas_dir(env.home()).unwrap();
+        env.set("CAS_ROOT", &root);
+        crate::install_factory_ops_host();
+        let actor = crate::agent_model::AgentModel::from_agent(&Agent::new("worker".into(), "worker".into()));
+        let call = |tool: &str, args: Value, refused: Option<&'static str>| {
+            let result = match refused {
+                Some(code) => CallToolResult::error(vec![ContentBlock::text(crate::gates::tag(code, "fixture"))]),
+                None => CallToolResult::success(vec![ContentBlock::text("done")]),
+            };
+            crate::gates::facts::observe_tool_result_as(&root, args.as_object(), &Ok(result), Some(&actor), Some(tool));
+        };
+        let message = |target: &str| json!({"action":"message","target":target,"message":"private body"});
+        let db = Connection::open(root.join("cas.db")).unwrap();
+        let counts = |code: &str| {
+            let window = (Utc::now() - Duration::hours(1), Utc::now() + Duration::hours(1));
+            let row = &recoveries(&db, &[], window).unwrap()[code];
+            assert_eq!((row.minutes.samples, row.estimated_minutes.samples), (row.recovered, row.estimated));
+            (row.recovered, row.estimated, row.unresolved)
+        };
+
+        call("coordination", message("alpha"), Some("G-61"));
+        call("task", json!({"action":"close","id":"cas-1","reason":"first"}), Some("G-68"));
+        call("coordination", message("beta"), None);
+        call("task", json!({"action":"close","id":"cas-2"}), None);
+        assert_eq!(counts("G-61"), (0, 0, 1), "another target's message says nothing about this one");
+        assert_eq!(counts("G-68"), (0, 0, 1));
+
+        call("coordination", message("alpha"), None);
+        call("task", json!({"action":"close","task_id":"cas-1","reason":"second"}), None);
+        assert_eq!(counts("G-61"), (0, 1, 0), "a later message to the same target may be a different message");
+        assert_eq!(counts("G-68"), (1, 0, 0));
+
+        // A refusal stored before calls were told apart can only be an estimate.
+        call("coordination", message("alpha"), Some("G-116"));
+        db.execute("UPDATE events SET metadata=json_remove(metadata,'$.operation_ref') WHERE entity_id='G-116'", []).unwrap();
+        call("coordination", message("beta"), None);
+        assert_eq!(counts("G-116"), (0, 1, 0));
+
+        let stored: String = db.query_row("SELECT (SELECT group_concat(metadata) FROM events) ||
+            (SELECT group_concat(payload) FROM efficiency_observations)", [], |r| r.get(0)).unwrap();
+        for argument in ["private body", "alpha", "beta"] {
+            assert!(!stored.contains(argument), "{argument} was stored");
+        }
+    }
+
+    #[test]
+    fn cost_views_count_synced_project_turns_once_and_host_timing_stays_local() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let root = crate::store::init_cas_dir(env.home()).unwrap();
+        env.set("CAS_ROOT", &root);
+        let mut fixed = Task::new("cas-shipped".into(), "Shipped bug".into());
+        fixed.task_type = TaskType::Bug;
+        crate::store::open_task_store(&root).unwrap().add(&fixed).unwrap();
+        cas_store::record_observed_delivery_merge(&root, &fixed.id, "factory/w", "main", "aaaaaaa", "bbbbbbb", "lead").unwrap();
+        let now = Utc::now();
+        let turn = |key: &str, input: u64, supersedes: Option<String>| {
+            let mut event = NewQualityEvent::new(key, QualityPayload::Turn {
+                woken_by: WakeChannel::Worker,
+                notice_kind: None,
+                supersedes,
+                actions: vec![cas_store::TurnAction::Answer],
+                no_op: false,
+                failure: None,
+                input_tokens: Some(input),
+                output_tokens: Some(1),
+                minutes: Some(1.0),
+                spend: Some(TurnSpend { harness: Some("claude".into()), model: Some("opus".into()), ..Default::default() }),
+            });
+            event.task_id = Some(fixed.id.clone());
+            event.actor = Some(format!("{key}-agent"));
+            event.occurred_at = now;
+            event
+        };
+        // Each machine's rows go through the real writer and wire form.
+        let wires = |dir: &Path, project: &str| {
+            cas_store::quality_events_after(dir, 0, 10).unwrap().iter().map(|event| {
+                let mut wire = event.to_wire();
+                wire.project_id = Some(project.into());
+                wire
+            }).collect::<Vec<_>>()
+        };
+        cas_store::record_quality_event(&root, &turn("local", 1, None)).unwrap();
+        let peer = tempfile::tempdir().unwrap();
+        let replaced = turn("replaced", 10, None);
+        for event in [&turn("remote", 100, None), &replaced, &turn("replacement", 1_000, Some(replaced.id()))] {
+            cas_store::record_quality_event(peer.path(), event).unwrap();
+        }
+        let foreign = tempfile::tempdir().unwrap();
+        cas_store::record_quality_event(foreign.path(), &turn("foreign", 10_000, None)).unwrap();
+        let mut pulled = wires(&root, "acme/this");
+        pulled.extend(wires(peer.path(), "acme/this"));
+        pulled.extend(wires(peer.path(), "acme/this"));
+        pulled.extend(wires(foreign.path(), "acme/other"));
+        assert_eq!(cas_store::import_quality_events(&root, &pulled, "acme/this").unwrap(), (4, 0));
+
+        let window = (now - Duration::hours(1), now + Duration::hours(1));
+        let report = serde_json::to_value(super::super::window::build(&root, window.0, window.1).unwrap()).unwrap();
+        let s = &report["efficiency"]["time_sinks"];
+        let shipped = &s["tokens_per_shipped_fix"];
+        assert_eq!((&shipped["shipped_fixes"], &shipped["fixes_with_turns"]), (&json!(1), &json!(1)));
+        // Distinct powers of ten name the cohort: local + remote + replacement.
+        assert_eq!((&shipped["tokens"]["turns"], &shipped["tokens"]["input"]), (&json!(3), &json!(1_101)));
+        let cost = &s["model_cost"];
+        for view in [&cost["by_model"], &cost["shipped_fixes_by_model"], &cost["by_shipped_fix"][&fixed.id]] {
+            let spend = &view["claude/opus"];
+            assert_eq!((&spend["turns"], &spend["input"]), (&json!(3), &json!(1_101)));
+        }
+        assert_eq!(s["supervisor"]["unknown_actor_turns"], 1);
+        assert_eq!(s["synced_turns_outside_host_timing"], 2);
     }
 }

@@ -111,6 +111,17 @@ pub fn recipient_verdict(
             .unwrap_or_default();
         return format!("recipient: RECEIVED by {}: {how}{at}.\n", report.target);
     }
+    if let Some(via) = report.retired_via.as_deref() {
+        let transport = match report.delivered_at {
+            Some(at) => format!("handed to transport at {}", at.to_rfc3339()),
+            None => "never handed to transport".into(),
+        };
+        return format!(
+            "recipient: NOT CONFIRMED by {}: {transport}; Cassy retired this message ({via}, stage {}) without a \
+             recipient acknowledgement.\n",
+            report.target, report.stage
+        );
+    }
     if let Some(receipt) = report.commander_receipt {
         if report.pending_reason == Some(cas_store::PendingReason::OperatorDeliveryExpired) {
             return format!(
@@ -151,6 +162,46 @@ pub fn recipient_verdict(
          (stage {}, last wake {}, declined wakes {}). {}; {escalation}.\n",
         report.target, report.stage, report.wake_attempt, report.wake_gate_declines, report.retry.narrative()
     )
+}
+
+/// The delivery wait as message_status shows it: the JSON seconds and the text
+/// line, decided together so they cannot disagree. A Commander reply stops
+/// waiting once its addressed device saved it; the operator's acknowledgement
+/// stays separate. An agent's transport handoff alone is not receipt, so its
+/// wait runs until confirmation (GH #126, GH #390).
+pub(super) fn delivery_wait(
+    report: &cas_store::MessageDeliveryReport,
+    now: chrono::DateTime<chrono::Utc>,
+) -> (Option<i64>, String) {
+    let settled = if report.confirmed_at.is_some() {
+        format!(
+            "confirmation_source: {}{}",
+            report.confirmation_source,
+            if report.confirmation_source.is_recipient_claim() {
+                " — the recipient's own claim about this message"
+            } else {
+                " — Cassy inferred this from later activity; the recipient never \
+                 claimed to have read THIS message"
+            }
+        )
+    } else if let Some(via) = report.retired_via.as_deref() {
+        format!("retired by Cassy: {via} — no recipient acknowledgement")
+    } else if report.commander_receipt == Some(cas_store::CommanderReceipt::Recipient) {
+        "delivered — a Commander recipient device saved this message; \
+         operator acknowledgement is separate and still pending"
+            .into()
+    } else {
+        let secs = (now - report.enqueued_at).num_seconds().max(0);
+        return (
+            Some(secs),
+            format!(
+                "undelivered_after: {secs}s (not yet confirmed received — \
+                 transport handoff succeeding is not the same as the recipient \
+                 reading it; escalate if this is climbing and the target is idle)\n"
+            ),
+        );
+    };
+    (None, format!("undelivered_after: n/a ({settled})\n"))
 }
 
 /// cas-ad92: say whether the body reached the recipient's turn or was only

@@ -4,6 +4,7 @@ mod git_trust;
 mod operator_guards;
 mod remote_run;
 mod role_tool_gates;
+mod root_scan;
 mod shell_effects;
 mod shell_syntax;
 mod tool_alias;
@@ -525,9 +526,9 @@ fn shadowed_by_sandbox(input: &HookInput, tool_name: &str, cas_root: Option<&Pat
 
 /// Pre-tool guards that keep denying: the census KEEP rows. Every other guard
 /// records a fact and warns, whatever its code family.
-const BLOCKING_GUARDS: [&str; 43] = [
+const BLOCKING_GUARDS: [&str; 44] = [
     "H-03", "H-04", "H-06", "H-09", "H-11", "H-12", "H-14", "H-16", "H-17", "H-22", "H-23",
-    "H-28", "H-29", "H-31", "H-33", "H-52", "H-53", "H-54", "H-55", "H-56", "H-57", "H-59", "G-19", "G-36",
+    "H-28", "H-29", "H-31", "H-33", "H-52", "H-53", "H-54", "H-55", "H-56", "H-57", "H-59", "H-60", "G-19", "G-36",
     "G-59", "G-73", "G-92", "G-104", "G-111", "G-135", "G-136", "G-137", "G-138", "G-139",
     "G-140", "G-143", "G-144", "G-145", "G-154", "G-156", "G-165", "G-173", "G-179",
 ];
@@ -542,8 +543,10 @@ fn refuse(input: &HookInput, cas_root: Option<&Path>, reason: String, warnings: 
     if let Some(root) = cas_root {
         record_demoted(Some(input), root, &reason);
     }
-    let heading = reason.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
-    warnings.push(format!("Warning only, the call proceeds: {heading} {}", codes.iter().map(|code| format!("[{code}]")).collect::<Vec<_>>().join(" ")));
+    // Blocking callers share these reasons, so drop the 🚫 and say outright that nothing was refused.
+    let heading = reason.lines().find(|line| !line.trim().is_empty()).unwrap_or_default()
+        .trim_start_matches(|c: char| !c.is_ascii_graphic());
+    warnings.push(format!("Warning only, the call proceeds: Cassy did not refuse it, so no retry is needed. Advice: {heading} {}", codes.iter().map(|code| format!("[{code}]")).collect::<Vec<_>>().join(" ")));
     None
 }
 
@@ -734,6 +737,14 @@ fn handle_pre_tool_use_checked(
     // gate[H-08 pre-tool]: Browser test tier
     if let Some(reason) = super::browser_tier_guard::denial(input)
         && let Some(denial) = refuse(input, cas_root, crate::gates::tag("H-08", reason), warnings)
+    {
+        return Ok(denial);
+    }
+
+    // H-60, before the credential guard: that also refuses some recursive reads
+    // of `/`, with a reason that does not help a worker find its build.
+    if let Some(reason) = root_scan::denial(input)
+        && let Some(denial) = refuse(input, cas_root, reason, warnings)
     {
         return Ok(denial);
     }
@@ -1303,7 +1314,7 @@ fn handle_pre_tool_use_checked(
         reap_stranded_native_send_message_copies();
     }
 
-    // WORKTREE MERGE JAIL: Block all tools except the worktree merge when pending
+    // WORKTREE MERGE PENDING: warn on every tool except the worktree merge when pending
     //
     // 1. `factory action=worktree_merge` (any harness prefix), or a
     //    Task/Agent spawn of a project-defined `worktree-merger` agent —
@@ -1364,10 +1375,10 @@ fn handle_pre_tool_use_checked(
                         let task_list = task_ids.join(", ");
 
                         if let Some(denial) = refuse(input, Some(cas_root), crate::gates::tag("H-30", format!(
-                                "🔒 WORKTREE MERGE JAIL: Task(s) {task_list} require worktree merge before you can continue.\n\n\
+                                "WORKTREE MERGE PENDING: Task(s) {task_list} still need their worktree merged.\n\n\
                             Merge and clean up each task's worktree with \
                             `{prefix}factory action=worktree_merge id=<worktree branch> task_id=<task-id> cleanup=true` \
-                            (the close rejection names the branch). That call is allowed through the jail and releases it; \
+                            (the close rejection names the branch); \
                             then retry `{prefix}task action=close id=<task-id>`.",
                                 prefix = crate::harness_policy::own_tool_prefix()
                             )), warnings) {

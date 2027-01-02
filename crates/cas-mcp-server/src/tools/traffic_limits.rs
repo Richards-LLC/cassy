@@ -156,6 +156,71 @@ pub(crate) fn spill_message_to_artifact(
     Ok(format!("{}…{pointer}", head.trim_end()))
 }
 
+/// Keep a worker's over-cap text whole in its own task's artifact directory and
+/// return a preview, ending in the file's path, that fits `limit`.
+///
+/// `preview` is the text shown inline; `evidence` is stored byte for byte.
+/// Without `task_id` the worker's only in-progress task is used. Errors say why
+/// nothing was attached.
+pub(crate) fn attach_worker_evidence(
+    cas_root: &std::path::Path,
+    config: &Config,
+    caller: Option<&cas_types::Agent>,
+    task_id: Option<&str>,
+    evidence: &str,
+    preview: &str,
+    limit: usize,
+) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+
+    let caller = caller
+        .filter(|agent| agent.role == cas_types::AgentRole::Worker)
+        .ok_or("only a registered worker can attach over-limit text")?;
+    let tasks = crate::store::open_task_store_local(cas_root).map_err(|error| error.to_string())?;
+    let task_id = match task_id.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => id.to_string(),
+        None => {
+            let mut active = tasks
+                .ids_by_assignees_and_statuses(
+                    &[&caller.id, &caller.name],
+                    &[cas_types::TaskStatus::InProgress],
+                )
+                .map_err(|error| error.to_string())?;
+            match (active.pop(), active.is_empty()) {
+                (Some(id), true) => id,
+                _ => return Err("pass task_id for your own task".to_string()),
+            }
+        }
+    };
+    let task = tasks.get(&task_id).map_err(|error| error.to_string())?;
+    let agents = crate::store::open_agent_store(cas_root).map_err(|error| error.to_string())?;
+    if spill_directory_name(Some(&task.id)) != task.id
+        || !cas_store::task_assignee_matches_agent(agents.as_ref(), task.assignee.as_deref(), caller)
+    {
+        return Err(format!("task {} is not assigned to {}", task.id, caller.name));
+    }
+
+    message_spill_root(cas_root, config)
+        .ok_or("no `[factory] artifacts_root` is configured and HOME is unset")?;
+    let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
+    let roots = crate::artifacts::paths::PublishRoots::new(cas_root, &base, &task.id);
+    // Named by content, so a retry reuses the same file.
+    let digest = format!("{:x}", Sha256::digest(evidence.as_bytes()));
+    let name = format!("evidence-{}.md", &digest[..16]);
+    let pointer = format!(
+        "…\n\n[Cut for length: all {} characters are at {}]",
+        evidence.chars().count(),
+        roots.task_artifacts_dir.join(&name).display()
+    );
+    let head_budget = limit
+        .checked_sub(pointer.chars().count())
+        .ok_or_else(|| format!("the attachment path does not fit the {limit}-character limit"))?;
+    crate::artifacts::persist_task_bytes(&roots, &name, evidence.as_bytes())
+        .map_err(|error| format!("the attachment could not be stored: {error}"))?;
+    let head: String = preview.chars().take(head_budget).collect();
+    Ok(format!("{}{pointer}", head.trim_end()))
+}
+
 /// Validate an appended task note and authorize the only supported override.
 ///
 /// The return value records whether a supervisor override was accepted so the

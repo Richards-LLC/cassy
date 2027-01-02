@@ -625,6 +625,14 @@ pub struct UndeliveredLifecycleRelay {
     pub operator_alert_id: Option<i64>,
 }
 
+impl UndeliveredLifecycleRelay {
+    /// Durable notification ID printed for acknowledgement, from the numeric
+    /// suffix of `source`. CI and other keyed relays have none.
+    pub fn notification_id(&self) -> Option<i64> {
+        self.source.rsplit(':').next()?.parse().ok()
+    }
+}
+
 /// A pending queue row that has spent real transport attempts (cas-94a1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetriedPrompt {
@@ -1621,6 +1629,19 @@ const RELAY_SESSION_ENDED_SQL: &str = "NULLIF(factory_session, '') IS NOT NULL
              AND agents.status <> 'shutdown'
        )";
 
+/// ... and which is not a worker death naming an unfinished task. Matches whole
+/// IDs in the envelope's comma-separated task lines.
+const RELAY_NO_UNFINISHED_DEATH_TASK_SQL: &str = "NOT (
+           substr(prompt_queue.prompt, 1, 13) = '<worker-died '
+           AND EXISTS (
+               SELECT 1 FROM tasks
+               WHERE status NOT IN ('closed', 'cancelled')
+                 AND instr(
+                     replace(replace(prompt_queue.prompt, char(10), ', '), ': ', ', '),
+                     ', ' || tasks.id || ', ') > 0
+           )
+       )";
+
 /// A message whose body starts with this line (after an optional
 /// `[CAS reply: …]` first line) does not wake its recipient. cas-cli's
 /// `supervisor_message_wakes::QUIET` is this constant.
@@ -1989,7 +2010,7 @@ impl SqlitePromptQueueStore {
     fn reconcile_relays(&self, task_closed: bool, session_ended: bool) -> Result<usize> {
         let cutoff = (Utc::now() - chrono::Duration::seconds(ENDED_SESSION_RELAY_AGE_SECS))
             .to_rfc3339();
-        let (task_closed, session_ended) = {
+        let (task_closed, session_ended, session_ended_sql) = {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tasks_exist: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tasks')",
@@ -1999,6 +2020,11 @@ impl SqlitePromptQueueStore {
             // Without a registry there is no evidence a session ended.
             let session_ended = session_ended && agents_table_exists(&conn)?;
             let task_closed = task_closed && tasks_exist;
+            let session_ended_sql = if tasks_exist {
+                format!("{RELAY_SESSION_ENDED_SQL} AND {RELAY_NO_UNFINISHED_DEATH_TASK_SQL}")
+            } else {
+                RELAY_SESSION_ENDED_SQL.to_string()
+            };
             let due = |condition: &str, bind_cutoff: bool| -> Result<bool> {
                 let sql = format!(
                     "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE {TERMINAL_UNACKED_RELAY_SQL} AND {condition})"
@@ -2011,7 +2037,8 @@ impl SqlitePromptQueueStore {
             };
             (
                 task_closed && due(RELAY_TASK_CLOSED_SQL, false)?,
-                session_ended && due(RELAY_SESSION_ENDED_SQL, true)?,
+                session_ended && due(&session_ended_sql, true)?,
+                session_ended_sql,
             )
         };
         if !task_closed && !session_ended {
@@ -2037,7 +2064,7 @@ impl SqlitePromptQueueStore {
                     &format!(
                         "UPDATE prompt_queue
                          SET acked_at = ?, acked_via = 'session_ended_reconciled'
-                         WHERE {TERMINAL_UNACKED_RELAY_SQL} AND {RELAY_SESSION_ENDED_SQL}"
+                         WHERE {TERMINAL_UNACKED_RELAY_SQL} AND {session_ended_sql}"
                     ),
                     params![now, cutoff],
                 )?;
@@ -2246,6 +2273,15 @@ impl ConfirmationSource {
         }
     }
 
+    /// Whether Cassy itself stamped `acked_at` to retire a relay from replay.
+    /// That says nothing about delivery or reading.
+    fn is_administrative(raw: Option<&str>) -> bool {
+        matches!(
+            raw,
+            Some("terminal_task_reconciled" | "session_ended_reconciled" | "relay_expired")
+        )
+    }
+
     /// Whether this confirmation is the recipient's own claim about this
     /// message, rather than an inference from unrelated activity.
     ///
@@ -2383,6 +2419,13 @@ pub struct MessageDeliveryReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commander_receipt: Option<CommanderReceipt>,
     pub confirmed_at: Option<DateTime<Utc>>,
+    /// When Cassy retired this relay from replay itself (its task closed, its
+    /// session ended or it expired). Never a delivery or read receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired_at: Option<DateTime<Utc>>,
+    /// Which administrative path set `retired_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired_via: Option<String>,
     /// Later recipient activity inferred from a reply. Unlike `confirmed_at`,
     /// this is not evidence that this specific message reached that turn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4754,6 +4797,9 @@ impl SqlitePromptQueueStore {
         let Some(notice) = Self::abandoned_sender_notice_in_tx(tx, prompt_id)? else {
             return Ok(());
         };
+        if notice.historical_broadcast {
+            return Self::insert_historical_broadcasts_in_tx(tx, &[notice]);
+        }
         if let Some(content) = notice.recovery_content.as_deref() {
             return Self::insert_abandonment_recovery_in_tx(tx, &notice, content);
         }
@@ -4821,6 +4867,7 @@ impl SqlitePromptQueueStore {
             reason = receipt.expiry_detail().to_owned();
         }
         let source = sender.clone();
+        let sent_in = session.clone();
         let mut inherited = false;
         if origin_kind.as_deref() == Some("registered_agent") {
             (sender, session, inherited) = Self::abandonment_recipient_in_tx(
@@ -4851,6 +4898,11 @@ impl SqlitePromptQueueStore {
                     summary.as_deref().unwrap_or("(none)")
                 )
             });
+        let historical_broadcast = inherited
+            && target.eq_ignore_ascii_case("all_workers")
+            && sent_in.is_some()
+            && sent_in != session
+            && split_quiet_marker(&prompt).0;
         Ok(Some(AbandonedSenderNotice {
             sender,
             session,
@@ -4858,6 +4910,7 @@ impl SqlitePromptQueueStore {
             target,
             reason,
             recovery_content,
+            historical_broadcast,
         }))
     }
 
@@ -4984,6 +5037,9 @@ impl SqlitePromptQueueStore {
         }
         for ((sender, session), mut notices) in recoveries {
             notices.sort_by_key(|notice| notice.prompt_id);
+            let (history, notices): (Vec<_>, Vec<_>) =
+                notices.into_iter().partition(|notice| notice.historical_broadcast);
+            Self::insert_historical_broadcasts_in_tx(tx, &history)?;
             let mut references = Vec::new();
             for (index, notice) in notices.iter().enumerate() {
                 if index < 3 {
@@ -5155,6 +5211,45 @@ impl SqlitePromptQueueStore {
             params![notice.sender, body, Utc::now().to_rfc3339(), notice.session,
                 format!("Undelivered message {} to {}", notice.prompt_id, notice.target),
                 format!("delivery-abandoned-recovery:{}", notice.prompt_id)],
+        )?;
+        Ok(())
+    }
+
+    /// One digest-only index for a recipient's expired quiet broadcasts from
+    /// another session. Each original stays readable through its own card.
+    fn insert_historical_broadcasts_in_tx(
+        tx: &Connection,
+        notices: &[AbandonedSenderNotice],
+    ) -> Result<()> {
+        let Some(first) = notices.first() else {
+            return Ok(());
+        };
+        let mut references = Vec::new();
+        for notice in notices {
+            let reference_id = Self::insert_recovery_reference_in_tx(tx, notice)?;
+            references.push(format!(
+                "notification_id={reference_id} (original #{})",
+                notice.prompt_id
+            ));
+        }
+        let ids = notices
+            .iter()
+            .map(|notice| notice.prompt_id.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let summary = format!(
+            "{} expired quiet broadcast{} from an earlier session (history): original {ids}",
+            notices.len(),
+            if notices.len() == 1 { "" } else { "s" },
+        );
+        tx.execute(
+            "INSERT OR IGNORE INTO prompt_queue
+                (source, target, prompt, created_at, factory_session, summary, priority, urgent, origin_kind, dedupe_key, kind)
+             VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, 1, 0, 'daemon', ?, ?)",
+            params![first.sender,
+                format!("{summary}. Not instructions for this session. Read a complete original with inbox_poll and its reference:\n{}", references.join("\n")),
+                Utc::now().to_rfc3339(), first.session, summary,
+                format!("delivery-abandoned-recovery:history:{ids}"), NOTICE_DIGEST_KIND],
         )?;
         Ok(())
     }
@@ -5482,6 +5577,9 @@ struct AbandonedSenderNotice {
     target: String,
     reason: String,
     recovery_content: Option<String>,
+    /// A retired session's quiet broadcast: history for the successor, named
+    /// by reference and never replayed inline as an instruction.
+    historical_broadcast: bool,
 }
 
 /// Options for [`SqlitePromptQueueStore::atomic_stage_stamp`].
@@ -9206,11 +9304,13 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         // messages: retiring a queue row is never evidence of delivery.
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         let result = conn.query_row(
-            "SELECT processed_at, acked_at, highest_stage FROM prompt_queue WHERE id = ?",
+            "SELECT processed_at, acked_at, highest_stage, acked_via FROM prompt_queue WHERE id = ?",
             params![prompt_id],
             |row| {
                 let processed_at: Option<String> = row.get(0)?;
-                let acked_at: Option<String> = row.get(1)?;
+                let acked_via: Option<String> = row.get(3)?;
+                let acked_at: Option<String> = row.get::<_, Option<String>>(1)?
+                    .filter(|_| !ConfirmationSource::is_administrative(acked_via.as_deref()));
                 let stage: Option<String> = row.get(2)?;
                 Ok((processed_at, acked_at, stage))
             },
@@ -9366,7 +9466,13 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             "transport_delivered_at",
             id,
         )?;
-        let confirmed_at = Self::optional_datetime(acked_at_s.as_deref(), "acked_at", id)?;
+        let acked_at = Self::optional_datetime(acked_at_s.as_deref(), "acked_at", id)?;
+        let (confirmed_at, retired_at) =
+            if ConfirmationSource::is_administrative(acked_via_s.as_deref()) {
+                (None, acked_at)
+            } else {
+                (acked_at, None)
+            };
         let assumed_seen_at = Self::optional_datetime(
             assumed_seen_at_s.as_deref(),
             "assumed_seen_at",
@@ -9422,7 +9528,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             // relay without erasing its handoff history. Report its durable
             // expiry reason instead of claiming it is still awaiting an ack.
             DeliveryStage::Delivered | DeliveryStage::AssumedSeen | DeliveryStage::Confirmed
-                if confirmed_at.is_some() && stored_pending == Some(PendingReason::SupersededStale) =>
+                if acked_at.is_some() && stored_pending == Some(PendingReason::SupersededStale) =>
             {
                 (stored_pending, stored_detail)
             }
@@ -9525,6 +9631,8 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             recipient_transport_device_id,
             commander_receipt,
             confirmed_at,
+            retired_at,
+            retired_via: acked_via_s.clone().filter(|_| retired_at.is_some()),
             assumed_seen_at,
             confirmation_source: ConfirmationSource::from_column(
                 acked_via_s.as_deref(),
@@ -11626,7 +11734,9 @@ mod tests {
                     assert!(rows.is_empty(), "stale {kind} {case} leaked (repeat={repeat})");
                     let report = store.message_delivery_report(id).unwrap().unwrap();
                     assert_eq!(report.pending_reason, Some(PendingReason::SupersededStale));
-                    assert!(report.confirmed_at.is_some(), "expiry must retire replay eligibility");
+                    assert!(report.retired_at.is_some(), "expiry must retire replay eligibility");
+                    assert!(report.confirmed_at.is_none(), "expiry is not an acknowledgement");
+                    assert_ne!(store.message_status(id).unwrap(), Some(MessageStatus::Confirmed));
                     assert!(report.pending_detail.as_deref().is_some_and(|detail| !detail.is_empty()));
                     assert_eq!(store.recipient_receipt(id, "supervisor").unwrap(),
                         (repeat && case != "deadline").then_some(SurfacingSource::InboxPoll), "expiry must not fabricate a recipient receipt");
@@ -11717,7 +11827,8 @@ mod tests {
                 let report = store.message_delivery_report(id).unwrap().unwrap();
                 assert_eq!(report.pending_reason, Some(PendingReason::SupersededStale), "{path}");
                 assert!(report.pending_detail.as_deref().is_some_and(|detail| detail.contains(&task.id)), "{path}");
-                assert!(report.confirmed_at.is_some(), "resolved forensic row must be acknowledged: {path}");
+                assert!(report.retired_at.is_some(), "resolved forensic row must be retired: {path}");
+                assert!(report.confirmed_at.is_none(), "retirement is not an acknowledgement: {path}");
                 assert_eq!(store.recipient_receipt(id, "supervisor").unwrap(),
                     (path == "poll_repeat").then_some(SurfacingSource::InboxPoll),
                     "withholding must not fabricate a fresh hook/poll receipt: {path}");
@@ -17615,7 +17726,38 @@ mod tests {
         }
         let kept = store.queued_prompt(ended_terminal).unwrap().unwrap();
         assert!(kept.acked_at.is_some(), "the forensic row is kept, only reconciled");
+        let report = store.message_delivery_report(ended_terminal).unwrap().unwrap();
+        assert_eq!(report.retired_via.as_deref(), Some("session_ended_reconciled"));
+        assert!(report.confirmed_at.is_none() && report.delivered_at.is_none(), "{report:?}");
+        assert!(report.stage.is_terminal_non_delivery(), "{report:?}");
+        assert_eq!(report.confirmation_source, ConfirmationSource::Unconfirmed);
         assert_eq!(store.reconcile_lifecycle_relays().unwrap(), 0, "once, and nothing else due");
+
+        let tasks = SqliteTaskStore::open(temp.path()).unwrap();
+        tasks.init().unwrap();
+        for (id, status) in [
+            ("cas-12", TaskStatus::Open),
+            ("cas-123", TaskStatus::Closed),
+            ("cas-45", TaskStatus::Open),
+        ] {
+            let mut task = Task::new(id.into(), id.into());
+            task.status = status;
+            tasks.add(&task).unwrap();
+        }
+        let death = |held: &str, parked: &str| {
+            let id = relay("ended-session", true, old);
+            crate::shared_db::lock_connection(&store.conn).unwrap().execute(
+                "UPDATE prompt_queue SET prompt = ?1 WHERE id = ?2",
+                params![format!("<worker-died worker_id=\"w\">\nHeld at death: {held}\nParked back to Open: {parked}\n</worker-died>"), id],
+            ).unwrap();
+            id
+        };
+        let finished = death("cas-123", "none");
+        let unfinished = death("cas-123, cas-45", "cas-45");
+        assert_eq!(store.reconcile_lifecycle_relays().unwrap(), 1);
+        let acked = |id| store.queued_prompt(id).unwrap().unwrap().acked_at.is_some();
+        assert!(acked(finished), "an open task with a shorter ID does not hold it");
+        assert!(!acked(unfinished));
     }
 
     #[test]

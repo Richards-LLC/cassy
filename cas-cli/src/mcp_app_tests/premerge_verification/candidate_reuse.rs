@@ -245,6 +245,23 @@ fn production_delivery(file: &str) -> ProductionDelivery {
     ProductionDelivery { _env: env, dir, root, core, task, owner }
 }
 
+#[test]
+fn replacement_review_hold_keeps_the_production_walk_it_still_owes() {
+    let ProductionDelivery { _env, dir, root, core, task, mut owner } = production_delivery("index.html");
+    // The session has no socket, so its verifier is requested and never runs.
+    owner.factory_session = Some("walk-owed".into());
+    core.open_agent_store().unwrap().update(&owner).unwrap();
+    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig { cas_root: root.clone(), ..Default::default() });
+    let core = CasCore::with_daemon(root, None, Some(std::sync::Arc::new(daemon)));
+    core.bind_agent_identity(owner.id, crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+    let [first, repeated] = [(); 2].map(|()| core.prepare_premerge_verification(&task, dir.path(), "factory/worker", "main").unwrap_err().data.unwrap());
+    assert_eq!((&first["reason"], &repeated["reason"]), (&"automatic_verifier_scheduled".into(), &"verifier_replacement_scheduled".into()));
+    assert!(first["production_batch_qa"].as_str().is_some_and(|walk| walk.starts_with("PRODUCTION_BATCH_QA_REQUIRED")), "{first}");
+    for field in ["dispatch_id", "production_batch_qa"] {
+        assert_eq!(first[field], repeated[field], "{field}");
+    }
+}
+
 #[tokio::test]
 async fn carried_review_uses_the_live_production_qa_candidate() {
     let ProductionDelivery { _env, dir, root, core, task, owner } = production_delivery("index.html");
@@ -261,6 +278,9 @@ async fn carried_review_uses_the_live_production_qa_candidate() {
     };
     let forecast = held.data.as_ref().and_then(|data| data["production_batch_qa"].as_str());
     assert_eq!(forecast.and_then(batch_qa_at).as_deref(), Some(initial.proof.head_commit.as_str()), "{held:?}");
+    let repeated = core.prepare_premerge_verification(&task, repo, branch, "main").unwrap_err().data.unwrap();
+    assert_eq!((repeated["reason"].as_str(), repeated["dispatch_id"].as_str(), repeated["production_batch_qa"].as_str()),
+        (Some("manual_verifier_pending"), Some(dispatch.id.as_str()), forecast), "a repeated merge still owes the walk");
     rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
         "UPDATE verification_dispatches SET deadline_at = ?2 WHERE id = ?1",
         rusqlite::params![dispatch.id, (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339()],

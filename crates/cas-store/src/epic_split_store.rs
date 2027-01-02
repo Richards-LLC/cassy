@@ -53,6 +53,16 @@ pub const EPIC_SPLIT_RELEASE_SCHEMA_STATEMENTS: &[&str] = &[
     )",
 ];
 
+/// Start gates named by a received proposal, shared by lazy repair and
+/// migration m320. No row means the proposal named none of its gates, which
+/// differs from a row with an empty list.
+pub const EPIC_SPLIT_START_GATE_SCHEMA_STATEMENTS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS epic_split_start_gates (
+        split_id TEXT PRIMARY KEY,
+        gates TEXT NOT NULL
+    )",
+];
+
 /// Upgrade the original CHECK constraint without losing existing split rows.
 pub const EPIC_SPLIT_DECISION_SCHEMA_STATEMENTS: &[&str] = &[
     "CREATE TABLE epic_splits_decisions (
@@ -202,7 +212,10 @@ fn open_conn(cas_dir: &Path) -> Result<std::sync::Arc<std::sync::Mutex<Connectio
     let conn = crate::shared_db::shared_connection(&cas_dir.join("cas.db"))?;
     {
         let guard = crate::shared_db::lock_connection(&conn)?;
-        for statement in EPIC_SPLIT_SCHEMA_STATEMENTS.iter().chain(EPIC_SPLIT_RELEASE_SCHEMA_STATEMENTS) {
+        for statement in EPIC_SPLIT_SCHEMA_STATEMENTS.iter()
+            .chain(EPIC_SPLIT_RELEASE_SCHEMA_STATEMENTS)
+            .chain(EPIC_SPLIT_START_GATE_SCHEMA_STATEMENTS)
+        {
             guard.execute(statement, [])?;
         }
         let ddl: String = guard.query_row(
@@ -309,6 +322,43 @@ pub fn insert_epic_split(cas_dir: &Path, split: &EpicSplit) -> Result<bool> {
         ],
     )?;
     Ok(inserted == 1)
+}
+
+/// Record the `(task, prerequisite)` start gates a proposal named. The first
+/// record for a split stands.
+pub fn insert_epic_split_start_gates(
+    cas_dir: &Path,
+    split_id: &str,
+    gates: &[(String, String)],
+) -> Result<()> {
+    let gates = serde_json::to_string(gates).map_err(|error| StoreError::Parse(error.to_string()))?;
+    let conn = open_conn(cas_dir)?;
+    let conn = crate::shared_db::lock_connection(&conn)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO epic_split_start_gates (split_id, gates) VALUES (?1, ?2)",
+        params![split_id, gates],
+    )?;
+    Ok(())
+}
+
+/// The start gates a proposal named, or `None` when it carried none of this
+/// evidence.
+pub fn get_epic_split_start_gates(
+    cas_dir: &Path,
+    split_id: &str,
+) -> Result<Option<Vec<(String, String)>>> {
+    let conn = open_conn(cas_dir)?;
+    let conn = crate::shared_db::lock_connection(&conn)?;
+    let gates: Option<String> = conn
+        .query_row(
+            "SELECT gates FROM epic_split_start_gates WHERE split_id = ?1",
+            params![split_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    gates
+        .map(|gates| serde_json::from_str(&gates).map_err(|error| StoreError::Parse(error.to_string())))
+        .transpose()
 }
 
 /// One split by id.

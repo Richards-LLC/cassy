@@ -5,7 +5,7 @@ use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use cas_project::guide::{Caller, Guide, GuideError, TokenError, TokenStore, hitchhiker, registered_root, service_account};
+use cas_project::guide::{Caller, EnvOp, Guide, GuideError, TokenError, TokenStore, hitchhiker, registered_root, service_account};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 
@@ -57,6 +57,9 @@ pub enum GuideCommands {
     /// Keep each project's 1Password service-account token in a private file on this machine
     #[command(subcommand)]
     Token(TokenCommands),
+    /// Check this project's .env.op, add pointers to it, and use its secrets without showing them
+    #[command(subcommand)]
+    Env(EnvCommands),
     /// Run `hitchhiker` with one project's 1Password token, which only that process receives
     Exec {
         /// Cassy project key or Guide slug (default: the current project)
@@ -66,6 +69,43 @@ pub enum GuideCommands {
         #[arg(last = true, required = true)]
         args: Vec<OsString>,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EnvCommands {
+    /// Report problems in .env.op, whether Git ignores .env, and whether `op` is ready without a prompt
+    Check(EnvFile),
+    /// Point a key at a 1Password field in this project's vaults, and make Git ignore .env
+    AddPointer {
+        key: String,
+        /// op://<vault>/<item>/<field>, never a secret value
+        pointer: String,
+        #[command(flatten)]
+        env: EnvFile,
+    },
+    /// Write the secrets to a new env file that Git ignores
+    Inject {
+        /// .env or .env.<name>, relative to the checkout
+        #[arg(long, default_value = ".env")]
+        to: PathBuf,
+        #[command(flatten)]
+        env: EnvFile,
+    },
+    /// Run a command with the secrets in its environment; `op` hides them in its output
+    Run {
+        #[command(flatten)]
+        env: EnvFile,
+        /// The command, after --
+        #[arg(last = true, required = true)]
+        command: Vec<OsString>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct EnvFile {
+    /// The .env.op file, relative to the checkout
+    #[arg(long, default_value = ".env.op")]
+    file: PathBuf,
 }
 
 #[derive(Subcommand, Debug)]
@@ -96,6 +136,9 @@ pub fn execute(cmd: &GuideCommands, json: bool) -> Result<()> {
     if let GuideCommands::Exec { project, args } = cmd {
         return exec(project.as_deref(), args).map_err(shown);
     }
+    if let GuideCommands::Env(EnvCommands::Run { env, command }) = cmd {
+        return env_run(env, command).map_err(shown);
+    }
     let value = run(cmd).map_err(shown)?;
     match cmd {
         GuideCommands::Setup { .. } if !json => println!("Guide: {}", value["guide"].as_str().unwrap_or("")),
@@ -112,13 +155,53 @@ pub fn execute(cmd: &GuideCommands, json: bool) -> Result<()> {
     if guide_ops::sync_failed(&value) {
         return Err(JsonReportedFailure(anyhow::anyhow!("Guide sync failed. Check recovery before retrying.")).into());
     }
+    if matches!(cmd, GuideCommands::Env(EnvCommands::Check(_))) && !(value["valid"] == true && value["env_ignored"] == true) {
+        return Err(JsonReportedFailure(anyhow::anyhow!(".env.op or its .gitignore needs a fix")).into());
+    }
     Ok(())
+}
+
+fn env_op(env: &EnvFile) -> Result<(Guide, TokenStore, Caller, EnvOp)> {
+    let (guide, caller) = (Guide::configured()?, caller());
+    let file = EnvOp::open(&guide, &caller, &std::env::current_dir()?, &env.file)?;
+    Ok((guide, TokenStore::configured()?, caller, file))
+}
+
+/// Exits with the command's own status when it fails.
+fn env_run(env: &EnvFile, command: &[OsString]) -> Result<()> {
+    let (guide, store, caller, file) = env_op(env)?;
+    let (mut command, pointers) = file.run(&guide, &store, &caller, command)?;
+    let status = command.status().context("op could not start")?;
+    // Exiting skips destructors.
+    drop(pointers);
+    exit_unless_success(status)
+}
+
+fn env(cmd: &EnvCommands) -> Result<Value> {
+    let (EnvCommands::Check(env) | EnvCommands::AddPointer { env, .. } | EnvCommands::Inject { env, .. } | EnvCommands::Run { env, .. }) = cmd;
+    let (guide, store, caller, file) = env_op(env)?;
+    Ok(match cmd {
+        EnvCommands::Check(_) => json!(file.check(&guide, &store, &caller)),
+        EnvCommands::AddPointer { key, pointer, .. } => {
+            file.add_pointer(&guide, &store, &caller, key, pointer)?;
+            json!({"file": env.file, "key": key, "status": "saved"})
+        }
+        EnvCommands::Inject { to, .. } => {
+            let keys = file.inject(&guide, &store, &caller, to)?;
+            json!({"file": to, "keys": keys, "status": "written"})
+        }
+        EnvCommands::Run { .. } => unreachable!("execute runs op itself"),
+    })
 }
 
 /// Exits with hitchhiker's own status when it fails.
 fn exec(project: Option<&str>, args: &[OsString]) -> Result<()> {
     let mut command = hitchhiker(&Guide::configured()?, &TokenStore::configured()?, &caller(), project, args)?;
     let status = command.status().context("hitchhiker could not start")?;
+    exit_unless_success(status)
+}
+
+fn exit_unless_success(status: std::process::ExitStatus) -> Result<()> {
     if !status.success() {
         use std::os::unix::process::ExitStatusExt;
         std::process::exit(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
@@ -204,6 +287,7 @@ fn run(cmd: &GuideCommands) -> Result<Value> {
         }
         GuideCommands::Save { file, project } => guide_ops::save(project.as_deref(), &read_document(file)?)?,
         GuideCommands::Token(cmd) => token(cmd)?,
+        GuideCommands::Env(cmd) => env(cmd)?,
         GuideCommands::Exec { .. } => unreachable!("execute runs hitchhiker itself"),
     })
 }

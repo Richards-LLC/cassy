@@ -21,8 +21,9 @@ impl factory_review_scratch::ReviewScratchHooks for Host {
         cas: &Path,
         source: &Path,
         checkout: &Path,
+        lane_held: bool,
     ) -> anyhow::Result<Option<(String, u64, u64)>> {
-        let seed = crate::ui::factory::seed_review_target_from_worker(cas, source, checkout)?;
+        let seed = crate::ui::factory::seed_review_target_from_worker(cas, source, checkout, lane_held)?;
         Ok(seed.map(|stats| (stats.snapshot, stats.files, stats.bytes)))
     }
 }

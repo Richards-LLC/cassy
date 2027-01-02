@@ -305,6 +305,7 @@ async fn retained_worker_work_is_visible_after_session_shutdown_cas_7772d() {
     }
     let partial = crate::worktree::retained::scan_until(&root, std::time::Instant::now());
     assert!(partial.needs_attention() && partial.compact().contains("partial inventory"));
+    assert!(partial.render().starts_with("\nRetained worker worktrees with local work: 0 (partial)\n"));
     assert_eq!(
         git(&retained[1].2, &["status", "--porcelain"]),
         "?? dirty.txt"

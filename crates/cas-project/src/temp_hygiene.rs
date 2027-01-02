@@ -248,8 +248,8 @@ pub struct StaleTempRoot {
     pub age: Duration,
     /// `None` when the global sizing budget ran out before this root.
     pub bytes: Option<u64>,
-    /// True when the per-root entry budget stopped the walk early, making
-    /// `bytes` a lower bound.
+    /// True when the entry budget or an unreadable entry cut the walk short,
+    /// making `bytes` a lower bound.
     pub truncated: bool,
 }
 
@@ -284,15 +284,15 @@ impl TempRootInventory {
         if self.roots.is_empty() {
             return out;
         }
-        out.push_str(&format!(
-            "  Measured bytes: {}{}\n",
-            self.total_bytes,
-            if self.unsized_roots > 0 {
-                format!(" (+{} root(s) not sized; walk budget)", self.unsized_roots)
-            } else {
-                String::new()
-            }
-        ));
+        let truncated = self.roots.iter().filter(|root| root.truncated).count();
+        if truncated + self.unsized_roots == 0 {
+            out.push_str(&format!("  Measured bytes: {}\n", self.total_bytes));
+        } else {
+            out.push_str(&format!(
+                "  Measured bytes: >={} (partial inventory: {truncated} root(s) cut short, {} not sized)\n",
+                self.total_bytes, self.unsized_roots,
+            ));
+        }
         for root in self.roots.iter().take(10) {
             out.push_str(&format!(
                 "  - {} (prefix {}, age {}s, {})\n",
@@ -403,29 +403,36 @@ fn entry_age(path: &Path, now: SystemTime) -> Option<Duration> {
 }
 
 /// Recursive size with an entry budget. Returns `(bytes, entries_walked,
-/// truncated)`; `truncated` means the budget stopped the walk, so `bytes` is a
-/// lower bound. Symlinks are counted by their own size, never followed.
+/// truncated)`; `truncated` means the budget or an unreadable entry cut the
+/// walk short, so `bytes` is a lower bound. Symlinks are counted by their own size, never followed.
 fn bounded_dir_size(root: &Path, budget: u64) -> (u64, u64, bool) {
     let mut bytes = 0u64;
     let mut walked = 0u64;
     let mut truncated = false;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                truncated |= error.kind() != std::io::ErrorKind::NotFound;
+                continue;
+            }
         };
-        for entry in entries.flatten() {
+        for entry in entries {
             if walked >= budget {
-                truncated = true;
-                return (bytes, walked, truncated);
+                return (bytes, walked, true);
             }
             walked += 1;
-            let Ok(metadata) = entry.metadata().or_else(|_| entry.path().symlink_metadata())
-            else {
-                continue;
+            let metadata = entry.and_then(|entry| Ok((entry.path(), entry.metadata()?)));
+            let (path, metadata) = match metadata {
+                Ok(found) => found,
+                Err(error) => {
+                    truncated |= error.kind() != std::io::ErrorKind::NotFound;
+                    continue;
+                }
             };
             if metadata.is_dir() {
-                stack.push(entry.path());
+                stack.push(path);
             } else {
                 bytes = bytes.saturating_add(metadata.len());
             }
@@ -599,6 +606,19 @@ mod tests {
         let rendered = inventory.render();
 
         assert!(rendered.contains("cas-probe-comm-1234"), "{rendered}");
+        assert!(rendered.contains("Measured bytes: 512\n"), "{rendered}");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = probe.join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            let mode = |bits| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(bits)).unwrap();
+            mode(0o000);
+            let partial = scan_stale_temp_roots(temp.path(), Duration::from_secs(3_600), now).render();
+            mode(0o700);
+            assert!(partial.contains("Measured bytes: >=512 (partial inventory: 1 root(s) cut short, 0 not sized)"), "{partial}");
+        }
     }
 
     #[test]

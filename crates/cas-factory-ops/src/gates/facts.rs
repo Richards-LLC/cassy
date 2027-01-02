@@ -58,6 +58,7 @@ fn record_with(
             "harness": context.and_then(|c| c.get("harness")),
             "tool": context.and_then(|c| c.get("tool")),
             "action": context.and_then(|c| c.get("action")),
+            "operation_ref": context.and_then(|c| c.get("operation_ref")),
         });
         metadata.as_object_mut().expect("object literal").extend(extra.clone());
         let event = Event::new(kind, EventEntityType::Gate, *code, format!("{kind} {code}"))
@@ -248,12 +249,34 @@ pub fn observe_refusal(cas_root: &Path, task_id: Option<&str>, text: &str) {
     }
 }
 
+/// Digest of the arguments that say what a call addressed, so a later success can be told
+/// from a retry without storing them. Never add free text or secret-bearing arguments.
+fn operation_ref(arguments: Option<&serde_json::Map<String, serde_json::Value>>, task_id: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    let addressed: Vec<_> = ["id", "target", "peer", "name", "to_id", "notification_id"]
+        .into_iter()
+        .filter_map(|key| Some((key, arguments?.get(key).filter(|value| !value.is_null())?)))
+        // `id` and `task_id` both name the task, which the fact already records.
+        .filter(|(key, value)| *key != "id" || value.as_str() != task_id)
+        .collect();
+    hex::encode(Sha256::digest(serde_json::json!(addressed).to_string()))
+}
+
 pub fn observe_tool_result(
     cas_root: &Path,
     arguments: Option<&serde_json::Map<String, serde_json::Value>>,
     result: &std::result::Result<rmcp::model::CallToolResult, rmcp::ErrorData>,
 ) {
     observe_tool_result_as(cas_root, arguments, result, None, None);
+}
+
+/// A merge hold whose review Cassy runs and then continues is answered as a
+/// pending merge, so it is not a refusal. A hold that still needs someone's
+/// action stays counted.
+fn review_continues_automatically(error: &rmcp::ErrorData) -> bool {
+    error.data.as_ref().is_some_and(|data| data["production_batch_qa"].is_null()
+        && matches!(data["reason"].as_str(), Some("candidate_preparation_pending"
+            | "automatic_verifier_scheduled" | "automatic_verifier_running" | "verifier_replacement_scheduled")))
 }
 
 pub fn observe_tool_result_as(
@@ -264,6 +287,7 @@ pub fn observe_tool_result_as(
     tool: Option<&str>,
 ) {
     let (refused, text) = match result {
+        Err(error) if review_continues_automatically(error) => return,
         Err(error) => (true, error.message.to_string()),
         Ok(answer) => (answer.is_error == Some(true), answer.content.iter().filter_map(|content| {
             match content {
@@ -275,11 +299,13 @@ pub fn observe_tool_result_as(
     let value = |name: &str| arguments.and_then(|args| args.get(name));
     let task_id = value("task_id").and_then(|id| id.as_str())
         .or_else(|| value("id").and_then(|id| id.as_str()).filter(|id| id.starts_with("cas-")));
+    let operation_ref = operation_ref(arguments, task_id);
     if refused || !super::refusal_codes_in(&text).is_empty() {
         let context = serde_json::json!({
             "actor": actor.map(|a| &a.id), "role": actor.map(|a| &a.role),
             "harness": actor.and_then(|a| a.harness.as_ref()), "tool": tool,
             "action": value("action").and_then(|action| action.as_str()),
+            "operation_ref": operation_ref,
         });
         let recorded = crate::store::open_event_store(cas_root)
             .map_err(anyhow::Error::from)
@@ -289,7 +315,7 @@ pub fn observe_tool_result_as(
         }
     } else if !refused {
         if let (Some(actor), Some(tool), Some(action)) = (actor, tool, value("action").and_then(|a| a.as_str())) {
-            crate::host::host().tool_succeeded(cas_root, &actor.id, tool, action, task_id);
+            crate::host::host().tool_succeeded(cas_root, &actor.id, tool, action, task_id, &operation_ref);
         }
         let codes = super::override_codes_in(&text);
         if codes.is_empty() { return; }

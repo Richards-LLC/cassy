@@ -413,8 +413,7 @@ impl CasService {
         );
 
         let config = crate::config::Config::load(&self.inner.cas_root).unwrap_or_default();
-        let trace_archive =
-            cas_store::trace_archive_stats(&self.inner.cas_root).unwrap_or_default();
+        let trace_archive = cas_store::trace_archive_stats(&self.inner.cas_root);
         let target_cache_report = {
             let policy = crate::factory_target_cache::TargetCachePolicy::from(config.factory());
             let live_roots = live_target_cache_worktrees(agent_store.as_ref(), &self.inner.cas_root);
@@ -469,10 +468,10 @@ impl CasService {
             Ok(agents) => out.push_str(&serve_memory_report(&agents)),
             Err(error) => out.push_str(&format!("\nServe memory: agent inventory unavailable: {error}\n")),
         }
-        out.push_str(&format!(
-            "\nTrace archive: {} files, {} bytes\n",
-            trace_archive.files, trace_archive.bytes
-        ));
+        out.push_str(&match trace_archive {
+            Ok(stats) => format!("\nTrace archive: {} files, {} bytes\n", stats.files, stats.bytes),
+            Err(error) => format!("\nTrace archive: unavailable ({error})\n"),
+        });
         if !dangling_node_modules.is_empty() {
             out.push_str(
                 "\nDangling primary-checkout node_modules symlinks (JS install is broken):\n",

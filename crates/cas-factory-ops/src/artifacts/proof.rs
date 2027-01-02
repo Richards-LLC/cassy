@@ -480,7 +480,7 @@ fn fetch(
         super::require_available(&current)?;
     }
 
-    let destination = storage::persist_fetched_bytes(roots, file_name, &bytes)?;
+    let destination = storage::persist_task_bytes(roots, file_name, &bytes)?;
     // GH #2317: a concurrent restore of the same id may have recorded it while
     // the bytes downloaded. Its row is this restore's outcome, not a conflict.
     if existing.is_none() && store.get(&artifact.id)?.is_none() {

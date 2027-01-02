@@ -1688,11 +1688,28 @@ fn codex_answers_the_verified_question_before_the_turn_ends() {
     let earlier = ask("phone", "Which suite?");
     let tablet = ask("tablet", "When will it ship?");
     let latest = ask("phone", "Any failures?");
+    let fresh = ask("phone", "Is it merged?");
+    let quoted = ask("phone", "Is it live?");
     let row = queue.queued_prompt(id).unwrap().unwrap();
     let envelope = cas_notices::provenance::first_message_provenance(&row);
     let operator = super::super::delivery::attribute_for_pty(&row.source, &format!("{URGENT_TOOL_CALL_NOTICE}{envelope}"));
+    let steered = |id: i64| {
+        let row = queue.queued_prompt(id).unwrap().unwrap();
+        super::super::delivery::attribute_for_pty(&row.source, &cas_notices::provenance::first_message_provenance(&row))
+    };
     let at = Utc::now();
     let input = |text: &str| codex_turn_at("work", text, "", at).remove(1);
+    // Codex records hook context, often empty, after every steered message.
+    let hook = |text: &str| {
+        let mut row = input(text);
+        row["payload"]["role"] = "developer".into();
+        row
+    };
+    // Other mail renders after the questions whatever its id, and its body can quote a question.
+    let notice = format!("\n--- from supervisor-notice:1 (message 1) ---\n[cas #1 agent-authored 2s first]\n\nBuild finished.\n{}",
+        codex_incoming_questions(&queue, &[quoted]));
+    let mixed = codex_incoming_questions(&queue, &[fresh]);
+    let tool = |kind: &str| serde_json::json!({"timestamp":at,"type":"response_item","payload":{"type":kind}});
     let note = |id: &str, text: &str| serde_json::json!({"timestamp":at,"type":"response_item",
         "payload":{"type":"message","id":id,"role":"assistant","phase":"commentary",
             "content":[{"type":"output_text","text":text}]}});
@@ -1702,18 +1719,26 @@ fn codex_answers_the_verified_question_before_the_turn_ends() {
         codex_turn_at("work", "", "", at).remove(0),
         input(&format!("Message from worker: Build finished. Earlier question:\n{envelope}")),
         note("worker-note", "Reviewing the worker result."),
-        input(&operator), note("operator-answer", "Three passed."),
-        input(&codex_incoming_questions(&queue, &[id, earlier, tablet, latest])),
+        input(&operator), hook(""), note("operator-answer", "Three passed."),
+        tool("function_call"), hook(&codex_incoming_questions(&queue, &[id, earlier])), tool("function_call_output"),
+        input(&steered(tablet)), hook("<command_sessions>running 1</command_sessions>"), input(&steered(latest)), hook(""),
         note("combined-answer", "The runtime suite passed without failures."),
         input("Message from CI: build finished"), note("ci-note", "No action needed."),
+        input(&steered(fresh)), hook(&format!("[incoming messages]\n{notice}")), note("notice-note", "Reading the build notice."),
+        hook(&format!("{mixed}{notice}")), note("mixed-note", "The build took two minutes."),
+        hook(&format!("{mixed}\n[digest] 1 inbox update: #1 build finished.\n")), note("digest-note", "The build is green."),
     ] { writeln!(file, "{entry}").unwrap(); }
 
     for _ in 0..2 {
         scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut MirrorScanState::default());
     }
     let rows = queue.conversation_history("factory-1", "phone", None, 50).unwrap();
-    let replies: Vec<_> = rows.iter().filter(|r| r.target == "operator").collect();
-    assert_eq!(replies.len(), 3, "CI acknowledgement is silent and replay is idempotent");
+    let mut replies: Vec<_> = rows.iter().filter(|r| r.target == "operator").collect();
+    assert_eq!(replies.len(), 6, "CI acknowledgement is silent and replay is idempotent");
+    assert!(replies.drain(..3).all(|note| note.kind.as_deref() == Some("progress")));
+    for id in [fresh, quoted] {
+        assert!(!queue.supervisor_answered("factory-1", id).unwrap(), "a note after a worker notice answers nothing");
+    }
     let combined: crate::factory::OperatorReplyPayload = serde_json::from_str(&replies[0].prompt).unwrap();
     assert_eq!((combined.reply_to, combined.answered_ids), (Some(latest), vec![earlier]));
     assert_eq!(replies[0].recipient_device_id.as_deref(), Some("phone"));

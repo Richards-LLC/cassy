@@ -4009,6 +4009,90 @@ async fn cas_a736_worker_status_reconciles_the_full_terminal_relay_backlog() {
     );
 }
 
+/// cas-e5de0de6: a new supervisor saw a prior session's worker deaths after
+/// their tasks closed, each advertising an acknowledgement that was refused.
+#[tokio::test]
+async fn cas_e5de_prior_session_death_relays_advertise_only_usable_actions() {
+    let guard = EnvGuard::set(&[("CAS_FACTORY_SESSION", "current-session")]);
+    let env = FactoryTestEnv::with_agent_id_and_env("current-sup", Some(guard));
+    let mut supervisor = Agent::new("current-sup".to_string(), "lead".to_string());
+    supervisor.role = AgentRole::Supervisor;
+    supervisor.factory_session = Some("current-session".to_string());
+    env.agent_store().register(&supervisor).expect("register supervisor");
+
+    let queue = env.prompt_queue();
+    let durable = cas::store::open_supervisor_queue_store(&env.cas_root).expect("durable queue");
+    let notify = |owner: &str| {
+        durable
+            .notify(owner, "worker_died", "{}", cas_store::NotificationPriority::Critical)
+            .expect("durable death")
+    };
+    // Keep durable IDs clear of the prompt IDs, as in the incident.
+    for _ in 0..10 {
+        notify("operator");
+    }
+    let death = |task_id: &str, status: TaskStatus, owner: &str, session: &str| {
+        let mut task = Task::new(task_id.to_string(), task_id.to_string());
+        task.status = status;
+        env.task_store().add(&task).expect("add task");
+        let id = notify(owner);
+        let prompt = queue
+            .enqueue_full(
+                &format!("lifecycle-wake:worker-died:{id}"),
+                "supervisor",
+                &format!(
+                    "<worker-died worker_id=\"w-{id}\" worker_name=\"worker-{id}\" incident=\"i-{id}\" notification_id=\"{id}\">\nHeld at death: {task_id}\nParked back to Open: none\n</worker-died>"
+                ),
+                Some(session),
+                Some(&format!("worker died: worker-{id}")),
+                None,
+            )
+            .expect("enqueue death relay");
+        queue.mark_suppressed(prompt, Some("supervisor gone")).expect("suppress relay");
+        (id, prompt)
+    };
+    let (finished, finished_prompt) = death("cas-finished", TaskStatus::Closed, "prior-sup", "prior-session");
+    let (unfinished, unfinished_prompt) =
+        death("cas-unfinished", TaskStatus::Open, "prior-sup", "prior-session");
+    let (current, current_prompt) =
+        death("cas-current", TaskStatus::Open, "current-sup", "current-session");
+
+    let ack_hint = |id: i64| format!("message_ack notification_id={id}`");
+    let acked = |prompt| queue.queued_prompt(prompt).unwrap().unwrap().acked_at.is_some();
+    for (aged, detail) in [(false, false), (false, true), (true, false), (true, true), (true, false)] {
+        if aged {
+            rusqlite::Connection::open(env.cas_root.join("cas.db"))
+                .unwrap()
+                .execute(
+                    "UPDATE prompt_queue SET created_at = ?1",
+                    [(chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339()],
+                )
+                .unwrap();
+        }
+        let mut request = factory_req("worker_status");
+        request.detail = Some(detail);
+        let text = get_text(
+            &env.service.factory_request(Parameters(request)).await.expect("worker_status"),
+        );
+        assert!(!text.contains(&format!("worker-{finished}")), "aged={aged} detail={detail}: {text}");
+        assert!(text.contains("cas-unfinished"), "aged={aged} detail={detail}: {text}");
+        assert!(!text.contains(&ack_hint(unfinished)), "aged={aged} detail={detail}: {text}");
+        assert!(text.contains(&ack_hint(current)), "aged={aged} detail={detail}: {text}");
+    }
+
+    assert!(acked(finished_prompt), "a finished death from an ended session still reconciles");
+
+    let acknowledge = |id: i64| {
+        let mut request = coord_req("message_ack");
+        request.notification_id = Some(id);
+        env.service.coordination(Parameters(request))
+    };
+    assert!(acknowledge(unfinished).await.is_err(), "another session's relay stays refused");
+    acknowledge(current).await.expect("the advertised acknowledgement works");
+    assert!(!acked(unfinished_prompt));
+    assert!(acked(current_prompt));
+}
+
 #[tokio::test]
 async fn test_worker_status_shows_agents() {
     // Acquire env mutex to prevent concurrent tests from setting CAS_AGENT_ROLE=supervisor
@@ -10294,6 +10378,85 @@ async fn message_status_reports_an_expired_commander_mirror_as_suppressed() {
     assert_eq!(report["pending_reason"], "superseded_stale");
     assert_eq!(report["legacy_status"], "Delivered");
     assert_eq!(report.get("delivered_at"), Some(&serde_json::Value::Null));
+}
+
+/// Delivery, acknowledgement and administrative retirement are three facts.
+/// The text and the JSON must tell the same one.
+#[tokio::test]
+async fn message_status_separates_delivery_acknowledgement_and_retirement() {
+    let env = FactoryTestEnv::new();
+    env.register_worker_with_id("test-agent-id", "swift-fox", Some("live"));
+    let queue = env.prompt_queue();
+    let reply = || {
+        let id = queue.enqueue_with_session("supervisor", "operator", "reply", "live").unwrap();
+        queue.stamp_recipient_device(id, "phone").unwrap();
+        id
+    };
+    let other_device = reply();
+    queue.record_operator_reply_persisted(other_device, "live", "desktop").unwrap();
+    let saved = reply();
+    queue.record_operator_reply_persisted(saved, "live", "phone").unwrap();
+    let acknowledged = reply();
+    queue.record_operator_reply_persisted(acknowledged, "live", "phone").unwrap();
+    queue.ack(acknowledged).unwrap();
+
+    let past = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let expired = queue
+        .enqueue_with_session(
+            "verification-dispatch:vd-test",
+            "supervisor",
+            &format!(
+                "<cas-verification-dispatch dispatch_id=\"vd-test\" task_id=\"cas-test\" \
+                 owner=\"supervisor-id\" deadline=\"{past}\">VERIFY</cas-verification-dispatch>"
+            ),
+            "live",
+        )
+        .unwrap();
+    assert!(queue.surface_unseen_for_recipient("supervisor", Some("live"), 10).unwrap().is_empty());
+
+    let ended = queue
+        .enqueue_with_session("lifecycle-wake:ci-red-run:factory/x:abc", "supervisor", "CI FAILED", "gone")
+        .unwrap();
+    queue.mark_undelivered_lifecycle_relay(ended, Some("expired")).unwrap();
+    rusqlite::Connection::open(env.cas_root.join("cas.db"))
+        .unwrap()
+        .execute(
+            "UPDATE prompt_queue SET created_at = ?1 WHERE id = ?2",
+            rusqlite::params![(chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339(), ended],
+        )
+        .unwrap();
+    assert_eq!(queue.reconcile_ended_session_lifecycle_relays().unwrap(), 1);
+
+    // id, still waiting, delivered, acknowledged, retired by
+    for (id, waiting, delivered, confirmed, retired) in [
+        (other_device, true, false, false, None),
+        (saved, false, true, false, None),
+        (acknowledged, false, true, true, None),
+        (expired, false, false, false, Some("relay_expired")),
+        (ended, false, false, false, Some("session_ended_reconciled")),
+    ] {
+        let mut request = coord_msg("message_status", "swift-fox", "unused", None);
+        request.notification_id = Some(id);
+        let text = get_text(&env.service.coordination(Parameters(request)).await.unwrap());
+        let json: serde_json::Value =
+            serde_json::from_str(&text[text.find("\n{").unwrap() + 1..]).unwrap();
+        assert_eq!(json["undelivered_after_secs"].is_number(), waiting, "{text}");
+        assert_eq!(text.contains("undelivered_after: n/a"), !waiting, "{text}");
+        assert_eq!(text.contains("escalate if"), waiting, "{text}");
+        assert_eq!(json["delivered_at"].is_string(), delivered, "{text}");
+        assert_eq!(json["confirmed_at"].is_string(), confirmed, "{text}");
+        assert_eq!(json["legacy_status"] == "Confirmed", confirmed, "{text}");
+        assert_eq!(json["stage"] == "confirmed", confirmed, "{text}");
+        assert_eq!(text.contains("recipient: RECEIVED"), confirmed, "{text}");
+        assert_eq!(json["retired_via"].as_str(), retired, "{text}");
+        assert!(
+            text.starts_with(&format!("Message {id} status: {}\n", json["status"].as_str().unwrap())),
+            "{text}"
+        );
+        if let Some(via) = retired {
+            assert!(text.contains(&format!("retired this message ({via}")), "{text}");
+        }
+    }
 }
 
 #[tokio::test]

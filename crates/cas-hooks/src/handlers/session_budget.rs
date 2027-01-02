@@ -24,8 +24,9 @@
 //!   payload is over budget.
 //! * If compacting every degradable segment still leaves the payload over
 //!   budget, optional segments are dropped entirely rather than cut mid-sentence.
-//!   The compact current-handoff pointer is a protected minimum: dropping it
-//!   would lose the saved state and the command naming the memory to retrieve.
+//!   The current-handoff memory pointer and the supervisor handoff's receipt
+//!   paths are protected minimums: dropping them would lose the saved state
+//!   and the way to retrieve it.
 //!
 //! Degradation order is deterministic: lower-value sections compact first,
 //! then the largest saving wins within one value tier, with assembly order as
@@ -214,6 +215,8 @@ struct Segment {
     full: String,
     /// `None` marks the segment protected — it is never compacted or dropped.
     compact: Option<String>,
+    /// What the drop pass keeps; `None` drops the segment entirely.
+    minimum: Option<String>,
     priority: DegradationPriority,
     level: Level,
 }
@@ -223,7 +226,7 @@ impl Segment {
         match self.level {
             Level::Full => &self.full,
             Level::Compact => self.compact.as_deref().unwrap_or(&self.full),
-            Level::Dropped => "",
+            Level::Dropped => self.minimum.as_deref().unwrap_or(""),
         }
     }
 
@@ -282,11 +285,13 @@ impl SessionContextAssembler {
             return;
         }
         let label = label.unwrap_or_else(|| section_label(&full));
+        let compact = compact
+            .filter(|c| !c.trim().is_empty())
+            .map(|compact| format!("[SessionStart compacted: {label}]\n{compact}"));
         let segment = Segment {
+            minimum: compact.clone().filter(|_| full.starts_with(HANDOFF_HEADING_PREFIX)),
             full,
-            compact: compact
-                .filter(|c| !c.trim().is_empty())
-                .map(|compact| format!("[SessionStart compacted: {label}]\n{compact}")),
+            compact,
             priority,
             level: Level::Full,
         };
@@ -362,6 +367,14 @@ impl SessionContextAssembler {
         priority: DegradationPriority,
     ) {
         self.push(true, full, Some(compact), priority, Some(label.into()));
+    }
+
+    /// Prepend the supervisor lane handoff. It degrades to `compact`, then to
+    /// `pointer`, and is never dropped.
+    pub(crate) fn prepend_supervisor_handoff(&mut self, full: String, compact: String, pointer: String) {
+        const LABEL: &str = "Supervisor handoff";
+        self.prepend_degradable_with_priority(LABEL, full, compact, DegradationPriority::FactoryInbox);
+        self.segments[0].minimum = Some(format!("[SessionStart compacted: {LABEL}]\n{pointer}"));
     }
 
     fn rendered(&self) -> impl Iterator<Item = &str> {
@@ -476,9 +489,6 @@ impl SessionContextAssembler {
 
         let mut dropped = 0usize;
         for &idx in &order {
-            if self.segments[idx].full.starts_with(HANDOFF_HEADING_PREFIX) {
-                continue;
-            }
             self.segments[idx].level = Level::Dropped;
             dropped += 1;
             len = self.rendered_len();
@@ -493,7 +503,7 @@ impl SessionContextAssembler {
 
         eprintln!(
             "cas: SessionStart payload is {len} bytes with every optional section dropped — \
-             protected guidance/context and handoff pointer exceed the {budget}B budget. Trim role guidance \
+             protected guidance/context and handoff pointers exceed the {budget}B budget. Trim role guidance \
              (see test_supervisor_guidance_under_8kb) rather than truncating it here."
         );
         self

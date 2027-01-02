@@ -299,6 +299,7 @@ pub fn seed_review_target_from_worker(
     cas_dir: &Path,
     worker: &Path,
     review: &Path,
+    lane_held: bool,
 ) -> anyhow::Result<Option<TargetSeedStats>> {
     use fs2::FileExt;
     if std::env::var("CAS_FACTORY_DISABLE_TARGET_SEED").as_deref() == Ok("1") {
@@ -318,9 +319,11 @@ pub fn seed_review_target_from_worker(
     if !source.join("debug").is_dir() {
         return Ok(None);
     }
-    let Some(_lane) = crate::factory_worker_check::try_lock_lane(cas_dir, &worker)? else {
+    // A batch builder seeds from its own worker and already holds that lane.
+    let lane = if lane_held { None } else { crate::factory_worker_check::try_lock_lane(cas_dir, &worker)? };
+    if lane.is_none() && !lane_held {
         return Ok(None);
-    };
+    }
     #[cfg(unix)]
     let Some(_target_lease) = crate::factory_target_cache::owner::for_retirement(cas_dir, &worker)? else {
         return Ok(None);

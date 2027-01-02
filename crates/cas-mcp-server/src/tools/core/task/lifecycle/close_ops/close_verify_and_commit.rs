@@ -726,21 +726,21 @@ impl CasCore {
                                 };
                                 // A retried close replaces a stopped automatic
                                 // verifier once; a claimed dispatch is untouched.
-                                let conflict = if !is_epic
+                                let launched = !is_epic
                                     && self.daemon.is_some()
-                                    && self.emit_premerge_review_handoff(&task, &dispatch)?.is_some()
-                                {
+                                    && self.emit_premerge_review_handoff(&task, &dispatch)?.is_some();
+                                let conflict = if launched {
                                     format!("{conflict} Cassy's daemon-owned verifier started on this exact dispatch.")
                                 } else {
                                     conflict.to_string()
                                 };
-                                return Ok(Self::tool_error(revalidated(crate::gates::tag("G-68", gate_text::worker_verification_required(
+                                return Ok(self.mark_pending_close(&req.id, &dispatch.id, launched, true, Self::tool_error(revalidated(crate::gates::tag("G-68", gate_text::worker_verification_required(
                                     &req.id,
                                     &gate_text::worker_pending_dispatch(
                                         &req.id, &dispatch.id, &dispatch.owner_agent_id,
                                         &dispatch.deadline_at.to_string(), &conflict,
                                     ),
-                                )))));
+                                ))))));
                             }
                         };
 
@@ -890,12 +890,12 @@ impl CasCore {
                         );
 
                         if is_factory_worker {
-                            return Ok(Self::tool_error(revalidated(crate::gates::tag("G-68", gate_text::worker_verification_required(
+                            return Ok(self.mark_pending_close(&req.id, &dispatch.id, automatic_review, true, Self::tool_error(revalidated(crate::gates::tag("G-68", gate_text::worker_verification_required(
                                 &req.id,
                                 &verification_gate,
-                            )))));
+                            ))))));
                         }
-                        return Ok(Self::tool_error(revalidated(crate::gates::tag("G-68", format!(
+                        return Ok(self.mark_pending_close(&req.id, &dispatch.id, automatic_review, true, Self::tool_error(revalidated(crate::gates::tag("G-68", format!(
                             "⚠️ VERIFICATION REQUIRED\n\n\
                                 Task {} requires verification before closing.\n\n\
                                 {}{}\n\n\
@@ -920,7 +920,7 @@ impl CasCore {
                                     req.id
                                 )
                             }
-                        )))));
+                        ))))));
                     }
                     Err(_) => {
                     }
@@ -1289,7 +1289,8 @@ impl CasCore {
                     .map(|line| (epic.id.clone(), line))
             });
             if let Some(receipt) = delivered_tip.as_deref().and_then(|head| {
-                crate::factory_worker_check::passing_receipt(&self.cas_root, receipt_repo, head)
+                crate::factory_worker_check::passing_receipt_against(&self.cas_root, receipt_repo, head,
+                    declared_repo_context.as_ref().map(|context| context.target_branch.as_str()))
             }) && !task.notes.contains(&receipt)
             {
                 let ts = chrono::Utc::now().format("%Y-%m-%d %H:%M");

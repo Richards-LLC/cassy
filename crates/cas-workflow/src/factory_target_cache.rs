@@ -564,7 +564,11 @@ fn inspect_scoped_with_probe(
         reclaimed_bytes: 0,
         pending_reclaim_bytes: pending_reclaim_bytes.unwrap_or(0),
         dry_run,
-        remediation: "Review gc_report, then run gc_cleanup force=true dry_run=false; Cassy revalidates ownership, liveness, recency, and path containment immediately before each rename.".to_string(),
+        remediation: if named.is_some() {
+            "To reclaim only this cache after review, repeat this reclaim_unknown_target with force=true dry_run=false; every guard is rechecked first."
+        } else {
+            "Review gc_report, then run gc_cleanup force=true dry_run=false; Cassy revalidates ownership, liveness, recency, and path containment immediately before each rename."
+        }.to_string(),
         terminal_reclaim_command: None,
         caches: records,
         lane_previews,

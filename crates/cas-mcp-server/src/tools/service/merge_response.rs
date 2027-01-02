@@ -390,12 +390,27 @@ impl MutationResponseReceipt {
         answer
     }
 
-    fn queued_answer(&self, dispatch: &str, batch_qa: Option<&str>) -> CallToolResult {
-        let batch = batch_qa.map_or_else(String::new, |refusal| format!(
-            " The approved merge also needs production batch QA; staff its browser walk now: {refusal}."));
+    fn preparation_answer(&self) -> CallToolResult {
         let mut answer = CallToolResult::success(vec![ContentBlock::text(format!(
-            "NOT_COMMITTED: merge queued_on_verdict. Verification dispatch {dispatch} is reviewing this exact candidate. Its approval lands this merge through the normal merge path and wakes you once; a rejection or a changed candidate drops the request and wakes you once, naming why. Do not retry the merge or spawn another verifier.{batch} Receipt: {}.",
+            "NOT_COMMITTED: merge pending. Candidate preparation continues in the background, then starts the review whose approval lands this merge. A failed preparation or a verdict needing attention wakes you. Do not retry the merge. Receipt: {}.",
             self.path.display()))]);
+        answer.structured_content = Some(json!({"mutation_outcome":"NOT_COMMITTED", "state":"pending",
+            "reason":"candidate_preparation_pending", "receipt_id":self.id, "receipt_path":self.path, "task_id":self.task}));
+        answer
+    }
+
+    /// `unstaffed` is the hold's own text when no automatic verifier owns the
+    /// review: it names the verdict the supervisor must still obtain.
+    fn queued_answer(&self, dispatch: &str, batch_qa: Option<&str>, unstaffed: Option<&str>) -> CallToolResult {
+        let review = if let Some(hold) = unstaffed {
+            format!("No automatic verifier is reviewing this candidate. {hold}")
+        } else {
+            let batch = batch_qa.map_or_else(String::new, |refusal| format!(
+                " The approved merge also needs production batch QA; staff its browser walk now: {refusal}."));
+            format!("Verification dispatch {dispatch} is reviewing this exact candidate. Its approval lands this merge through the normal merge path and wakes you once; a rejection or a changed candidate drops the request and wakes you once, naming why. Do not retry the merge or spawn another verifier.{batch}")
+        };
+        let mut answer = CallToolResult::success(vec![ContentBlock::text(format!(
+            "NOT_COMMITTED: merge queued_on_verdict. {review} Receipt: {}.", self.path.display()))]);
         answer.structured_content = Some(json!({"mutation_outcome":"NOT_COMMITTED", "state":"queued_on_verdict",
             "receipt_id":self.id, "receipt_path":self.path, "task_id":self.task, "dispatch_id":dispatch,
             "production_batch_qa":batch_qa}));
@@ -510,6 +525,11 @@ impl MutationResponseReceipt {
         let held_on_verdict = queued.is_some() || matches!(&joined, Ok(Err(error))
             if error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending"));
         let automatic_hold = hold_needs_no_action(&joined);
+        let unstaffed = match &joined {
+            Ok(Err(error)) if error.data.as_ref().is_some_and(|data| data["reason"] == "manual_verifier_pending") =>
+                Some(error.message.to_string()),
+            _ => None,
+        };
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
@@ -525,7 +545,7 @@ impl MutationResponseReceipt {
         } else if let Some((dispatch, batch)) = &queued
             && premerge::record_queued_merge(&service.inner.cas_root, dispatch)
         {
-            result = Ok(self.queued_answer(dispatch, batch.as_deref()));
+            result = Ok(self.queued_answer(dispatch, batch.as_deref(), unstaffed.as_deref()));
             premerge::notify_if_retired(&service.inner, dispatch);
             if let Some(approved) = premerge::approved_queued_dispatch(&service.inner.cas_root, dispatch) {
                 let (core, work) = (service.inner.clone(), service.tool_work.permit());
@@ -536,6 +556,10 @@ impl MutationResponseReceipt {
                     }
                 });
             }
+        } else if matches!(&result, Err(error) if error.data.as_ref()
+            .is_some_and(|data| data["reason"] == "candidate_preparation_pending"))
+        {
+            result = Ok(self.preparation_answer());
         }
         if let Ok(answer) = &mut result {
             let timings = receipt.timings();

@@ -76,7 +76,7 @@ use storage::{HASH_CHUNK, PublishSource};
 
 pub use proof::{IdentityConflict, MetadataUnavailable, lookup_metadata};
 pub use storage::is_preview_image;
-pub use storage::{ArtifactRevoked, PublishError, digest_file, mime_for, require_available};
+pub use storage::{ArtifactRevoked, PublishError, digest_file, mime_for, persist_task_bytes, require_available};
 
 #[derive(Debug, serde::Serialize)]
 pub struct RevokeOutcome {

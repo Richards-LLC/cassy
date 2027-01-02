@@ -285,7 +285,7 @@ impl CasService {
         }
         // Reply IDs and CAS envelopes are transport metadata, not a new ask.
         let blocker_question = req.blocker.unwrap_or(false).then(|| message.trim().to_owned());
-        let over_cap_refusal = crate::tools::traffic_limits::validate_message_body(
+        let mut over_cap_refusal = crate::tools::traffic_limits::validate_message_body(
             &source,
             &message,
             &config,
@@ -324,8 +324,14 @@ impl CasService {
             return Ok(sent);
         }
 
+        let to_operator = target.eq_ignore_ascii_case("operator") || commander_target;
+        // A worker's over-cap text, kept as written until its route is known.
+        let worker_evidence = if role == "worker" && !to_operator {
+            over_cap_refusal.take().map(|refusal| (message.clone(), refusal))
+        } else {
+            None
+        };
         if let Some(refusal) = over_cap_refusal {
-            let to_operator = target.eq_ignore_ascii_case("operator") || commander_target;
             if role != "supervisor" || to_operator {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, refusal));
             }
@@ -362,10 +368,13 @@ impl CasService {
                 message = format!("{}\n{message}", crate::supervisor_message_wakes::QUIET);
             }
         }
+        // Another machine cannot open a local attachment, so both remote routes
+        // still refuse over-cap text.
+        let remote_refusal = worker_evidence.as_ref().map(|(_, refusal)| refusal.as_str());
         if role == "worker" && let Some(sender) = agent_from_store.as_ref()
             && let Some(sent) = self.owned_message_send(sender, &target, &summary, &message,
                 req.in_reply_to, req.urgent.unwrap_or(false), req.kind.as_deref(),
-                req.blocker.unwrap_or(false), req.attachment.as_deref()).await?
+                req.blocker.unwrap_or(false), req.attachment.as_deref(), remote_refusal).await?
         { return Ok(sent); }
         // Same-epic remote workers use project-scope mail only, after local
         // caps and worker-authored authority tags have been neutralized.
@@ -375,7 +384,7 @@ impl CasService {
                 sender, &target, &summary, &message, req.in_reply_to,
                 req.urgent.unwrap_or(false) || req.blocker.unwrap_or(false)
                     || req.merge_request.unwrap_or(false) || req.sticky.unwrap_or(false),
-                req.kind.as_deref(), req.attachment.as_deref(),
+                req.kind.as_deref(), req.attachment.as_deref(), remote_refusal,
             ).await?
         {
             return Ok(sent);
@@ -418,6 +427,25 @@ impl CasService {
         } else {
             (target, None)
         };
+        if let Some((evidence, refusal)) = worker_evidence {
+            message = crate::tools::traffic_limits::attach_worker_evidence(
+                &self.inner.cas_root,
+                &config,
+                agent_from_store.as_ref(),
+                req.task_id.as_deref(),
+                &evidence,
+                &message,
+                crate::tools::traffic_limits::message_body_limit(
+                    &config,
+                    req.blocker.unwrap_or(false),
+                    req.merge_request.unwrap_or(false),
+                ),
+            )
+            .map_err(|reason| Self::error(
+                ErrorCode::INVALID_PARAMS,
+                format!("{refusal} Nothing was sent: {reason}."),
+            ))?;
+        }
 
         if role != "worker" && (resolved_target == "owner" || resolved_target.starts_with("inbox:"))
         {

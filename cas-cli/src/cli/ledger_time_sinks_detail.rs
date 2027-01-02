@@ -35,20 +35,21 @@ pub(super) fn build(
     root: &Path,
     db: &Connection,
     events: &[QualityEvent],
+    project_events: &[QualityEvent],
     window: Span,
-    agents: &[Agent],
+    (agents, roles): (&[Agent], &BTreeMap<String, AgentRole>),
     waterfall: &Measure<Waterfall>,
 ) -> Detail {
     let delivery_waterfall = measured(delivery::build(root, db, window));
     Detail {
-        phase_boundaries: measured(boundaries(db, events, window, agents, &delivery_waterfall)),
+        phase_boundaries: measured(boundaries(db, events, window, roles, &delivery_waterfall)),
         delivery_waterfall,
         worker_states: measured(worker_states(root, db, events, window, agents)),
-        reminders: measured(reminders(db, events, window, agents)),
+        reminders: measured(reminders(db, events, window, roles)),
         ci_load: measured(ci_load(root, window)),
         review_deliveries: measured(review_deliveries(db, events, window)),
         peer_action: measured(peer_action(db, events, window)),
-        model_cost: measured(model_cost(db, events, window, waterfall)),
+        model_cost: measured(model_cost(db, project_events, window, waterfall)),
     }
 }
 
@@ -70,8 +71,8 @@ fn earliest(map: &mut BTreeMap<String, Time>, key: String, at: Time) {
         .and_modify(|old| *old = (*old).min(at))
         .or_insert(at);
 }
-fn role(agents: &[Agent], id: Option<&String>) -> &'static str {
-    match agents.iter().find(|a| Some(&a.id) == id).map(|a| a.role) {
+fn role(roles: &BTreeMap<String, AgentRole>, id: &str) -> &'static str {
+    match roles.get(id) {
         Some(AgentRole::Worker) => "worker",
         Some(AgentRole::Supervisor) => "supervisor",
         Some(_) => "other",
@@ -143,7 +144,7 @@ fn boundaries(
     db: &Connection,
     events: &[QualityEvent],
     window: Span,
-    agents: &[Agent],
+    roles: &BTreeMap<String, AgentRole>,
     deliveries: &Measure<DeliveryWaterfall>,
 ) -> Result<Boundaries> {
     let mut tasks = BTreeMap::<String, [Option<Time>; 11]>::new();
@@ -199,16 +200,11 @@ fn boundaries(
             Ok(out)
         })(),
     );
-    let workers: BTreeSet<_> = agents
-        .iter()
-        .filter(|a| a.role == AgentRole::Worker)
-        .map(|a| &a.id)
-        .collect();
     let mut first_turn = BTreeMap::new();
     for event in events {
         if let (QualityPayload::Turn { .. }, Some(task), Some(actor)) =
             (&event.payload, &event.task_id, &event.actor)
-            && workers.contains(actor)
+            && roles.get(actor) == Some(&AgentRole::Worker)
         {
             earliest(
                 &mut first_turn,
@@ -708,7 +704,7 @@ fn reminders(
     db: &Connection,
     events: &[QualityEvent],
     window: Span,
-    agents: &[Agent],
+    roles: &BTreeMap<String, AgentRole>,
 ) -> Result<Reminders> {
     let mut stmt = db.prepare("SELECT COALESCE(NULLIF(target_id,''),supervisor_id),fired_at FROM reminders WHERE fired_at IS NOT NULL ORDER BY fired_at,id")?;
     let mut fired = BTreeMap::<String, Vec<Time>>::new();
@@ -745,7 +741,7 @@ fn reminders(
     for (recipient, times) in &fired {
         let row = out
             .by_recipient_role
-            .entry(role(agents, Some(recipient)))
+            .entry(role(roles, recipient))
             .or_default();
         let mut turns = woken.remove(recipient).unwrap_or_default();
         turns.sort_by_key(|(at, _)| *at);
@@ -1178,7 +1174,7 @@ fn model_cost(
         shipped_fixes_by_model: BTreeMap::new(),
         by_shipped_fix: fixed.iter().cloned().map(|task| (task, BTreeMap::new())).collect(),
         turns_without_model_identity: 0,
-        coverage: "Model-minutes are completed-turn minutes; a turn is attributed to the phase that fully contains it, and shipped fixes count every retained turn of a bug that reached main or a release in the window. Costs are lower bounds when turns lack task attribution.",
+        coverage: "Retained turns from every synced machine of this project; cloud turns that arrive without spend are not stored. Model-minutes are completed-turn minutes; a turn is attributed to the phase that fully contains it, and shipped fixes count every retained turn of a bug that reached main or a release in the window. Costs are lower bounds when turns lack task attribution.",
     };
     for event in events {
         let QualityPayload::Turn { spend, .. } = &event.payload else {
@@ -1379,7 +1375,7 @@ pub(super) fn render(out: &mut String, detail: &Detail) {
         out,
         "  Model cost: {}",
         detail.model_cost.render(|m| format!(
-            "by model {}; by phase {}; {} shipped fixes: {}; {} turns without model identity",
+            "by model {}; by phase {}; {} shipped fixes ({} without turns): {}; {} turns without model identity. {}",
             spend(&m.by_model),
             m.by_phase
                 .iter()
@@ -1387,8 +1383,10 @@ pub(super) fn render(out: &mut String, detail: &Detail) {
                 .collect::<Vec<_>>()
                 .join("; "),
             m.shipped_fix_tasks,
+            m.by_shipped_fix.values().filter(|models| models.is_empty()).count(),
             spend(&m.shipped_fixes_by_model),
-            m.turns_without_model_identity
+            m.turns_without_model_identity,
+            m.coverage
         ))
     );
 }

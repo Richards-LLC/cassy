@@ -604,6 +604,7 @@ impl CasService {
                 format!("task close handler ended abnormally: {error}"),
             ))
         })
+        .map(crate::tools::core::task::lifecycle::close_ops::gate_text::answer_pending_close)
     }
 
     pub(super) async fn task_reopen(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {

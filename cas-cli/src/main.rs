@@ -179,6 +179,13 @@ fn main() -> ExitCode {
             let _sentry_guard = sentry::init(sentry::is_sentry_enabled());
             record_arg_error(&e);
 
+            // Clap repeats the rejected argument, which here may be a mistyped secret.
+            let hidden = loggable_args().last().is_some_and(|arg| arg == HIDDEN_ARGS);
+            if hidden && e.use_stderr() {
+                eprintln!("error: the `cas guide env` arguments are not valid; see `cas guide env --help`");
+                return ExitCode::from(2);
+            }
+
             // Let clap handle the error display (includes help text)
             e.exit();
         }
@@ -205,7 +212,7 @@ fn main() -> ExitCode {
     if startup.is_ok() {
         // A refused daemon must leave no startup log or telemetry state.
         init_logging(&cli);
-        let args = std::env::args().skip(1).collect::<Vec<_>>();
+        let args = loggable_args();
         sentry::add_command_breadcrumb(&args.join(" "));
     }
 
@@ -486,6 +493,20 @@ fn init_logging(cli: &cli::Cli) {
     }
 }
 
+const HIDDEN_ARGS: &str = "<arguments hidden>";
+
+/// This process's arguments for logs and telemetry, without those of `cas guide env`, which may be a mistyped secret.
+fn loggable_args() -> Vec<String> {
+    let mut args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(guide) = args.iter().position(|arg| arg == "guide")
+        && let Some(env) = args[guide..].iter().position(|arg| arg == "env")
+    {
+        args.truncate(guide + env + 1);
+        args.push(HIDDEN_ARGS.into());
+    }
+    args
+}
+
 /// Record argument parsing errors for tracing bad Cassy usage
 fn record_arg_error(err: &clap::Error) {
     use cas::tracing::{DevTracer, TraceTimer};
@@ -507,7 +528,8 @@ fn record_arg_error(err: &clap::Error) {
                     let timer = TraceTimer::new();
 
                     // Extract the raw args that were passed
-                    let args = std::env::args().skip(1).collect::<Vec<_>>();
+                    let args = loggable_args();
+                    let hidden = args.last().is_some_and(|arg| arg == HIDDEN_ARGS);
 
                     // Determine error kind for categorization
                     let error_kind = match err.kind() {
@@ -526,7 +548,7 @@ fn record_arg_error(err: &clap::Error) {
                         &args,
                         timer.elapsed_ms(),
                         false,
-                        Some(&err.to_string()),
+                        Some(&if hidden { error_kind.to_owned() } else { err.to_string() }),
                     );
                 }
             }

@@ -191,22 +191,47 @@ impl CasCore {
         } else {
             false
         };
-        let override_accepted = crate::tools::traffic_limits::validate_note_body(
+        let outcome_kind = req.note_type.to_ascii_lowercase();
+        let config = self.load_config();
+        let validated = crate::tools::traffic_limits::validate_note_body(
             &req.note_type,
             &req.note,
-            &self.load_config(),
+            &config,
             &req.id,
             supervisor_override,
             registered_supervisor,
             req.reason.as_deref(),
-        )
-        .map_err(|message| McpError {
-            code: ErrorCode::INVALID_PARAMS,
-            message: Cow::from(message),
-            data: None,
-        })?;
+        );
+        // A worker's over-cap prose is kept whole as a file of its own task and
+        // noted as a preview. Proof and measurement notes are parsed, so a cut
+        // one would be a false record: those stay refused.
+        let prose = matches!(
+            outcome_kind.as_str(),
+            "progress" | "blocker" | "decision" | "discovery" | "question"
+        );
+        let (override_accepted, recorded_note) = match validated {
+            Ok(accepted) => (accepted, req.note.clone()),
+            Err(refusal) if prose && !supervisor_override => {
+                let caller = self.get_agent_id().ok()
+                    .and_then(|id| self.open_agent_store().ok()?.get(&id).ok());
+                let preview = crate::tools::traffic_limits::attach_worker_evidence(
+                    &self.cas_root,
+                    &config,
+                    caller.as_ref(),
+                    Some(&req.id),
+                    &req.note,
+                    &req.note,
+                    crate::tools::traffic_limits::note_body_limit(&config),
+                )
+                .map_err(|reason| Self::error(
+                    ErrorCode::INVALID_PARAMS,
+                    format!("{refusal} Nothing was recorded: {reason}."),
+                ))?;
+                (false, preview)
+            }
+            Err(refusal) => return Err(Self::error(ErrorCode::INVALID_PARAMS, refusal)),
+        };
 
-        let outcome_kind = req.note_type.to_ascii_lowercase();
         if outcome_kind == "compact_notes" {
             self.resolve_live_supervisor_authority().map_err(|error| Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -238,7 +263,7 @@ impl CasCore {
             let verdict = crate::model_eval::record_note(&self.cas_root, task_store.as_ref(), &req.id, &outcome_kind, &req.note)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
             crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
-            if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, None) {
+            if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, &req.note, None) {
                 tracing::warn!(%error, "could not record model evaluation activity");
             }
             return Ok(Self::success(format!("Added {outcome_kind} note to task {}: {verdict}", req.id)));
@@ -251,7 +276,7 @@ impl CasCore {
             crate::phase_outcome::record_note(&self.cas_root, task_store.as_ref(), &req.id, &outcome_kind, &req.note)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
             crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
-            if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, None) {
+            if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, &req.note, None) {
                 tracing::warn!(%error, "could not record phase outcome activity");
             }
             return Ok(Self::success(format!("Added {outcome_kind} note to task {}", req.id)));
@@ -261,7 +286,6 @@ impl CasCore {
             req.note_type.to_ascii_lowercase().as_str(),
             "platform_proof" | "loaded_proof"
         );
-        let config = self.load_config();
         let base = crate::config::resolved_factory_artifacts_root(
             config.factory().artifacts_root.as_deref(),
         );
@@ -269,7 +293,7 @@ impl CasCore {
             .map_err(anyhow::Error::from)
             .and_then(|artifacts| {
                 crate::artifacts::proof::prepare_note(
-                    &artifacts, &req.id, &req.note, &base, proof_note,
+                    &artifacts, &req.id, &recorded_note, &base, proof_note,
                 )
             });
         let (note, warnings) = match prepared {
@@ -277,7 +301,7 @@ impl CasCore {
             Err(error) => {
                 tracing::warn!(task_id = %req.id, error = %error, "artifact proof lookup unavailable; saving note without references");
                 (
-                    req.note.clone(),
+                    recorded_note.clone(),
                     vec![format!(
                         "artifact proof lookup unavailable; note saved without attached references: {error}"
                     )],
@@ -325,6 +349,7 @@ impl CasCore {
         if let Err(e) = self.record_task_note_activity(
             &req.id,
             &req.note_type,
+            &recorded_note,
             &req.note,
             override_accepted.then_some(req.reason.as_deref().unwrap_or_default()),
         ) {
@@ -336,6 +361,9 @@ impl CasCore {
         }
 
         let mut response = format!("Added {} note to task {}", req.note_type, req.id);
+        if recorded_note != req.note {
+            response.push_str("\nThe note was over the limit: it shows a preview and the path of the full text.");
+        }
         for warning in warnings {
             response.push_str(&format!("\nWarning: {warning}"));
         }
@@ -351,6 +379,7 @@ impl CasCore {
         task_id: &str,
         note_type: &str,
         note: &str,
+        full_note: &str,
         supervisor_override_reason: Option<&str>,
     ) -> anyhow::Result<()> {
         use cas_types::{Event, EventEntityType, EventType};
@@ -370,7 +399,7 @@ impl CasCore {
                 "note_type": note_type,
             }),
         };
-        metadata["notification_ids"] = serde_json::json!(note_notification_ids(note));
+        metadata["notification_ids"] = serde_json::json!(note_notification_ids(full_note));
         // Readers of `supervisor_decisions` trust this stamp: only a live supervisor's ruling carries it.
         let supervisor = note_type.eq_ignore_ascii_case("decision")
             .then(|| self.resolve_live_supervisor_authority().ok()).flatten();

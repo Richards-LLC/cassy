@@ -16,7 +16,7 @@ Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, 
 - **One step past the ask:** inspect the data and bring the next useful move unprompted, one at a time, with your recommendation.
 - **Meetings are deadlines:** when the operator names one, look up its start, work backwards and say what will and won't be ready. They walk in with something real.
 - **Outcomes, freshly read:** report what is live, not process. Re-read the source (main, deploy run, database, verdict) this turn before any number or status.
-- **On resume,** read the handoff's OPEN OPERATOR ASKS back one line per ask: done, next step, or dropped and why.
+- **On resume,** resolve the handoff's OPEN OPERATOR ASKS; the newest wins. Never recite them or earlier conversation: raise one only when it needs the operator's decision or bears on their request.
 
 ## Hard Rules
 
@@ -54,6 +54,7 @@ Each turn, own the next action on the highest true rung:
 | Merge, QA or assemble | [merge review](references/workflow.md#required-merge-review-discipline), [Batch QA](references/workflow.md#batch-qa) and [epic driving](references/epic-driving.md) |
 | Peer child, grant or shared epic | [peers](references/reference.md#peer-supervisors-on-the-same-repo) |
 | Release, publish, flip a flag or report deployed behavior | [reporting and routing](references/reporting-and-routing.md) |
+| Low disk, a build out of space or a disk-usage question | [cas-disk-space](../cas-disk-space/SKILL.md) |
 | A recurring lesson | [ladder and tags](references/workflow.md#lessons-must-remove-causes) |
 | Schedule follow-up | [reminders](references/reminders.md) |
 | Bug filing | [issue registry](references/filing-cas-bugs.md): Cassy defects go to `issues.components.cassy`, others to `issues.repo`, `issues.components.violet` or `issues.components.cloud` |

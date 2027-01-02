@@ -29,6 +29,31 @@ pub fn direct_verdict(dispatch: &VerificationDispatch) -> String {
     )
 }
 
+/// The question a claimed review is waiting on. Its verifier has stopped, so
+/// only a supervisor can move the dispatch on. A supervisor's own answer is
+/// also recorded as a `supervisor_call`, and is not a question.
+pub fn open_question(root: &std::path::Path, dispatch: &VerificationDispatch) -> cas_store::Result<Option<Verification>> {
+    if dispatch.state != cas_types::VerificationDispatchState::Claimed {
+        return Ok(None);
+    }
+    Ok(cas_store::get_verification_for_dispatch(root, &dispatch.id)?.filter(|call|
+        call.status == cas_types::VerificationStatus::SupervisorCall
+            && call.provenance == cas_types::VerificationProvenance::TaskVerifier
+            && call.agent_id == dispatch.verifier_agent_id))
+}
+
+/// An expired claim no longer takes an answer, only a verdict.
+pub fn question_route(dispatch: &VerificationDispatch, question: &Verification) -> String {
+    let answer = if dispatch.deadline_at > chrono::Utc::now() {
+        format!("Answer it and the review continues on this dispatch: {}verification action=add task_id={} dispatch_id={} status=supervisor_call summary=\"<answer>\". ",
+            tool_prefix::supervisor_prefix(), dispatch.task_id, dispatch.id)
+    } else {
+        String::new()
+    };
+    format!("The verifier stopped on a question only a registered supervisor can answer: \"{}\". {answer}{}",
+        question.summary, direct_verdict(dispatch))
+}
+
 pub fn operator_merge(task_id: &str, dispatch_id: &str) -> String {
     format!(
         "If the operator answers this rejection with \"merge it\", record that on the same dispatch and the merge continues: {}verification action=add task_id={task_id} dispatch_id={dispatch_id} status=approved summary=\"operator #<message id>\".",

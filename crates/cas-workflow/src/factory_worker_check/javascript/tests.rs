@@ -1999,6 +1999,7 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
         git(&["init", "--quiet"]);
         std::fs::write(repo.path().join(".gitignore"), "node_modules/\nsource-report.txt\ne2e/.results/\n").unwrap();
         std::fs::write(repo.path().join("package.json"), "{}").unwrap();
+        std::fs::write(repo.path().join("limits.ts"), "export const limit = 1;\n").unwrap();
         let file = if runner == "playwright" { "e2e/retry fails.spec.ts" } else { "e2e/retry.spec.ts" };
         std::fs::create_dir_all(repo.path().join("e2e")).unwrap();
         std::fs::write(repo.path().join(file), "test('fails', async () => { expect(1).toBe(2); });\n").unwrap();
@@ -2063,20 +2064,29 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
             assert_eq!(std::fs::read(kept[0].join("playwright-output/0/retry-fails-chromium/trace.zip")).unwrap(), b"trace");
             assert_eq!(std::fs::read(kept[0].join("playwright-output/0/journeys/receipt-owner.json")).unwrap(), b"journeys");
             assert_eq!(std::fs::read(repo.path().join("e2e/.results/journeys/receipt-owner.json")).unwrap(), b"desktop-light");
-            let replay = |cas_root: &Path| format!("Replay from the repository root, changes committed: \
-                cas factory worker-check --cas-root {} -- playwright 'e2e/retry fails.spec.ts'", cas_root.display());
             let (kept, root) = (kept[0].display(), cas_root.path());
+            let replay = |file: &str| format!("Replay from the repository root, changes committed: \
+                cas factory worker-check --cas-root {} -- playwright {file}", root.display());
+            let spec = "'e2e/retry fails.spec.ts'";
+            // A source no spec imports runs its whole package; the failure names the spec to replay.
+            let package = super::super::widened::Scope::Package(String::new());
+            let run_package = || format!("{:#}", execute_tests(root, repo.path(), &head, runner, None, &[],
+                Some((&package, "limits.ts", "fixture")), &[]).unwrap_err());
+            let message_from_source = run_package();
+            assert!(message_from_source.ends_with(&replay(spec)), "{message_from_source}");
             assert_eq!(message, format!("playwright stability failed: {file} :: fails\n\
                 Failed: [chromium] {file}:1:1, error at {file}:1:43\n\
                 Trace: {kept}/playwright-output/0/retry-fails-chromium/trace.zip\n\
-                Full report: {kept}/report-0.json\n{}", replay(root)));
+                Full report: {kept}/report-0.json\n{}", replay(spec)));
             // A setup failure writes no report and no trace: its raw output stays in the log it names.
             std::fs::write(repo.path().join("no-report"), "").unwrap();
             let message = format!("{:#}", execute_tests(root, repo.path(), &head, runner, None, &[id(file, "fails")], None, &[]).unwrap_err());
             let log = message.lines().find_map(|line| line.strip_prefix("Run log: ")).expect(&message);
             assert!(std::fs::read_to_string(log).unwrap().contains(secret));
-            assert!(message.contains("No trace or error context was recorded.") && message.ends_with(&replay(root)), "{message}");
+            assert!(message.contains("No trace or error context was recorded.") && message.ends_with(&replay(spec)), "{message}");
             assert!(!message.contains(secret) && !message.contains("Full report"), "{message}");
+            let message = run_package();
+            assert!(message.ends_with(&replay("limits.ts")), "no report names a spec: {message}");
         } else {
             let temporary = std::fs::read_to_string(repo.path().join("source-report.txt")).unwrap();
             assert!(!Path::new(temporary.trim()).exists());
@@ -2117,7 +2127,7 @@ fn passing_playwright_captures_outlive_worker_check_gh2304() {
     write("playwright.config.js", "module.exports = { testDir: 'e2e' };");
     let specs = ["first.spec.ts", "second.spec.ts"];
     for spec in specs {
-        write(&format!("e2e/{spec}"), "import { test } from '@playwright/test';\ntest('captures', async () => {});\n");
+        write(&format!("e2e/{spec}"), "import { test } from '@playwright/test';\n// cas-stability-identities: [\"captures\"]\ntest('captures', async () => {});\n");
     }
     // The passing stand-in clears `--output`, as each Playwright launch does, then writes
     // a trace and a frame naming its spec (the last argument) there, as a journey project does.
@@ -2128,6 +2138,7 @@ fn passing_playwright_captures_outlive_worker_check_gh2304() {
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::write(&bin, format!(
         "#!/bin/sh\nout=; prev=\nfor arg in \"$@\"; do [ \"$prev\" = --output ] && out=$arg; prev=$arg; done\n\
+             [ -e node_modules/second-crashes ] && case \"$*\" in *--list*second*) echo second crashed >&2; exit 1 ;; esac\n\
              [ -n \"$out\" ] && rm -rf \"$out\" && mkdir -p \"$out/captures-chromium\" && printf %s \"$prev\" > \"$out/captures-chromium/frame.png\" && printf trace > \"$out/captures-chromium/trace.zip\"\n\
              exec node {} \"$@\"\n", stand_in.display())).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2153,6 +2164,14 @@ fn passing_playwright_captures_outlive_worker_check_gh2304() {
     }
     // Contained: nothing leaked into the checkout.
     assert_eq!(git(&["status", "--porcelain"]), "");
+
+    // A discovery that dies before writing its report must not present the previous spec's as its own.
+    write("node_modules/second-crashes", "");
+    let message = format!("{:#}", execute_tests(cas_root.path(), repo.path(), &head, "playwright", None, &specs.map(|spec| id(&format!("e2e/{spec}"), "captures")), None, &[]).unwrap_err());
+    assert!(message.starts_with("Playwright native discovery failed for e2e/second.spec.ts"), "{message}");
+    assert!(!message.contains("Full report"), "{message}");
+    let log = message.lines().find_map(|line| line.strip_prefix("Run log: ")).expect(&message);
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "second crashed\n");
 }
 
 #[test]

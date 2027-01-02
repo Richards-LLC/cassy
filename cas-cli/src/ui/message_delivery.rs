@@ -109,8 +109,9 @@ impl FactoryOpsUiHooks for Host {
         repo: &Path,
         task: Option<&str>,
         branch: Option<&str>,
+        verify_origin: bool,
     ) -> Result<Option<String>, String> {
-        factory::preflight_spawn_base(root, repo, task, branch)
+        factory::preflight_spawn_base(root, repo, task, branch, verify_origin)
     }
 
     fn enqueue_context_resume_brief(

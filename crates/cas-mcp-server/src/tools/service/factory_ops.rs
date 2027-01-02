@@ -621,12 +621,23 @@ impl CasService {
                 .and_then(cas_sessions::epic_focus::preferred_epic_id_from_session_metadata_named)
                 .and_then(|id| task_store.get(&id).ok())
                 .and_then(|epic| epic.branch);
-            retarget_notice = Application::preflight_spawn_base(
-                &self.inner.cas_root,
-                &repo,
-                req.task_id.as_deref(),
-                focused_branch.as_deref(),
-            )
+            // Provisioning reaches origin; this check normally does not. Once the
+            // daemon has refused the same base twice, look before queueing again.
+            let verify_origin = ctx.factory_session.as_deref().is_some_and(|session| {
+                cas_workflow::state_snapshot::base_refused_twice(&self.inner.cas_root, session)
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "earlier spawn refusals unavailable");
+                        false
+                    })
+            });
+            let (root, task_id) = (self.inner.cas_root.clone(), req.task_id.clone());
+            retarget_notice = tokio::task::spawn_blocking(move || {
+                Application::preflight_spawn_base(
+                    &root, &repo, task_id.as_deref(), focused_branch.as_deref(), verify_origin,
+                )
+            })
+            .await
+            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
             .map_err(|error| Self::error(ErrorCode::INVALID_REQUEST, error))?;
         }
 
@@ -1423,7 +1434,7 @@ impl CasService {
             .unwrap_or_default();
 
         let msg = if req.action == "staff_ready" {
-            format!("queued {worker_names_text} (request {request_id}, check worker_status){lane_notice}{peer_notice}")
+            format!("queued, not started: {worker_names_text} (request {request_id}; working only once worker_status shows it registered){lane_notice}{peer_notice}")
         } else if worker_names.is_empty() {
             format!(
                 "Queued spawn request for {count} worker(s) (request ID: {request_id})\nWorker spec: {spec_summary}{account_selection_notice}{account_links_notice}{lane_notice}{default_sources_notice}{spec_warning}{codex_fallback_notice}{config_dir_notice}{connector_notice}{isolation_warning}{shared_clone_notice}{delivery_mode_notice}{task_id_note}{brief_delivery_note}{capability_notice}{triage_notice}{build_check_notice}{build_guard_notice}{throttle_notice}{liveness_note}{release_notice}{related_context}"

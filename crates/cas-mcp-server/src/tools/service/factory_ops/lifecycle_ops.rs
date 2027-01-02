@@ -115,6 +115,23 @@ impl CasService {
                 tracing::warn!(%task, %error, "start outcome not recorded");
             }
         }
+        if let (Some(session), Err(error)) = (ctx.factory_session.as_deref(), &mut result) {
+            use cas_workflow::state_snapshot::{is_base_refusal, note_refusal};
+            // Capacity, peer claims and store errors clear by themselves.
+            if error.code == ErrorCode::INVALID_PARAMS || is_base_refusal(&error.message) {
+                match note_refusal(&self.inner.cas_root, session, &error.message) {
+                    Ok(times) if times > 2 => error.message = format!(
+                        "{}\nSTOP: refused {times} times this session for the same cause; nothing was launched. \
+                         Do not retry unchanged, and do not alter Git remotes or settings to get past it. Report the cause to the operator: \
+                         {}coordination action=message target=operator kind=blocker summary=\"<cause>\" message=\"<what must be fixed>\". \
+                         A later request checks again and starts once the cause is fixed. The operator can clear this by spawning from Commander.",
+                        error.message, crate::tools::core::guidance::caller_prefix(),
+                    ).into(),
+                    Ok(_) => {}
+                    Err(failure) => tracing::warn!(%failure, "spawn refusal not counted"),
+                }
+            }
+        }
         // A routed task that cannot be staffed here goes back to its requester.
         if let (Err(error), Some(task)) = (&mut result, task) {
             match crate::cloud::peer_mailbox::build_routes::refuse_failed_spawn(&self.inner.cas_root, &task, &error.message) {

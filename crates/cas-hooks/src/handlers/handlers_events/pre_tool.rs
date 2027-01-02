@@ -807,7 +807,7 @@ fn handle_pre_tool_use_checked(
     // A supervisor in a long foreground Bash call cannot hear the
     // operator; such calls run in the background or go to a worker.
     // gate[H-49 pre-tool]: Supervisor long foreground Bash
-    if let Some(reason) = super::supervisor_foreground::denial(input)
+    if let Some(reason) = super::supervisor_foreground::denial(input, original.tool_name.as_deref())
         && let Some(denial) = refuse(input, cas_root, crate::gates::tag("H-49", reason), warnings)
     {
         return Ok(denial);

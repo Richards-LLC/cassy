@@ -137,10 +137,31 @@ fn grok_supervisor_instructions() -> String {
     supervisor_contract("cas__", None, SupervisorContractHarness::Grok)
 }
 
+/// An OpenCode supervisor sees an operator message only between steps. With
+/// this wording a local 30B model put a 60-second suite in the background in
+/// 3 of 3 runs; told only that long commands belong there, it kept the suite in
+/// the foreground because "about a minute" fits the 120-second default (#3058).
+const OPENCODE_STAY_REACHABLE: &str = r#"# Stay reachable
+The operator can write at any moment, and you only see it between steps. Keep each turn short: start the work, say in one line what you started, end the turn. Cassy or OpenCode wakes you when it finishes. Pick by the job:
+
+1. Reading more than 3 files to answer: hand it to one subagent. Do not read them yourself.
+   `subagent {"agent":"explore","description":"Find unused settings","prompt":"Read every file in config/. List the settings no code uses, with file and line. Report only the list."}`
+2. Tests, builds, installs, deploys, or any command that may pass 15 seconds: always `background: true`. In the foreground the operator gets no answer until it ends, and a longer `timeout` makes that worse.
+   `shell {"command":"./build.sh","background":true}`
+3. Any change to code or docs, however small: one task per independent change, then staff them all in one call. Never edit files yourself.
+   `cas_task {"action":"create","title":"Add retry to the uploader","description":"...","acceptance_criteria":"..."}`
+   `cas_factory {"action":"staff_ready","task_ids":["cas-1a2b","cas-3c4d"]}`
+4. "Who is doing what?": one call, then answer.
+   `cas_factory {"action":"worker_status"}`
+
+After 1, 2 or 3, your next output is one line of text and no tool call. Never sleep, poll or check on it.
+"status?" while work is running: answer from what you already know, in one line, with no tool call."#;
+
 /// The OpenCode supervisor contract, the `cassy-supervisor` agent prompt in
 /// `OPENCODE_CONFIG_CONTENT`. OpenCode names the `cas` server's tools `cas_<tool>`.
 fn opencode_supervisor_instructions() -> String {
-    supervisor_contract("cas_", None, SupervisorContractHarness::OpenCode)
+    let contract = supervisor_contract("cas_", None, SupervisorContractHarness::OpenCode);
+    format!("{contract}\n\n{OPENCODE_STAY_REACHABLE}")
 }
 
 /// The Antigravity supervisor contract (EPIC cas-1314). `agy` has no
@@ -1745,6 +1766,11 @@ impl PtyConfig {
                 {"action": "provider.use", "resource": "*", "effect": "deny"},
                 {"action": "provider.use", "resource": provider, "effect": "allow"}
             ]);
+            // OpenCode writes the compaction summary ahead of time. On a local
+            // server that second request takes the supervisor's own slots.
+            if role == "supervisor" && crate::hosted_route(provider).is_none() {
+                inline_config["compaction"] = serde_json::json!({"background": false});
+            }
         }
         if let Some(providers) = model.and_then(|model| crate::opencode::login_provider_config(model).or_else(|| opencode_hosted_provider_config(model))) {
             inline_config["providers"] = providers;
@@ -7100,6 +7126,15 @@ esac
             prompt,
             rendered_contract_surface("opencode", ContractRole::Supervisor)
         );
+        // #3058: the contract says how to stay reachable, and only a supervisor
+        // on a local server gives up the summary written ahead of time.
+        assert!(prompt.contains("# Stay reachable") && prompt.contains(r#""background":true"#), "{prompt}");
+        assert_eq!(inline["compaction"], serde_json::json!({"background": false}));
+        for (role, model) in [("supervisor", "qwencloud/qwen3.8-max"), ("worker", "local/qwen3.8")] {
+            let other = PtyConfig::opencode("open-other", role, PathBuf::from("/tmp"), None, None, None, Some(model), None, None);
+            let inline = &other.env.iter().find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT").unwrap().1;
+            assert!(!inline.contains("compaction"), "{role} on {model}: {inline}");
+        }
     }
 
 

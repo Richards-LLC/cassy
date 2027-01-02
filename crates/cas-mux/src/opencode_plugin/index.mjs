@@ -236,6 +236,29 @@ async function askCassyGuard({ tool, input }) {
   if (result?.hookSpecificOutput?.permissionDecision === "deny") {
     throw new Error(result.hookSpecificOutput.permissionDecisionReason || "Refused by Cassy's guard.");
   }
+  return [result?.hookSpecificOutput?.additionalContext, result?.systemMessage].filter(Boolean).join("\n\n");
+}
+
+// A guard that only warns lets the call run. OpenCode shows the model nothing
+// of a hook but the tool's result, so the warning is added to that.
+const warnings = new Map();
+const callKey = (event) => `${event.sessionID}/${event.id}`;
+function forwardWarning(event) {
+  const warning = warnings.get(callKey(event));
+  warnings.delete(callKey(event));
+  // A failed call's text is OpenCode's own error, which a hook cannot change.
+  if (!warning || event.status !== "completed") return;
+  event.result = { ...event.result, content: [...(event.result?.content ?? []), { type: "text", text: warning }] };
+}
+
+// A supervisor sees an operator message only between steps, and a model has
+// asked to wait 600 s. Past this wait OpenCode moves a foreground command to
+// the background and wakes the session when it ends.
+const SUPERVISOR_FOREGROUND_MS = 15_000;
+function capSupervisorShell(event) {
+  if (process.env.CAS_AGENT_ROLE !== "supervisor" || event.sessionID !== ownSession()) return;
+  if (event.tool !== "shell" || event.input?.background === true) return;
+  event.input = { ...event.input, timeout: Math.min(event.input?.timeout || SUPERVISOR_FOREGROUND_MS, SUPERVISOR_FOREGROUND_MS) };
 }
 
 const modelName = (model) => (model ? `${model.providerID}/${model.id}` : undefined);
@@ -414,8 +437,13 @@ export default {
 async function start(ctx) {
   if (!CAS_SESSION_ID || !LAUNCH_SESSION.startsWith("ses_")) throw new Error("CAS_SESSION_ID and CAS_OPENCODE_SESSION_ID must both be set");
   // The guards apply to every session here, a subagent's included.
-  await ctx.tool.hook("execute.before", async (event) => { await askCassyGuard(event); toolStarted(event); });
-  await ctx.tool.hook("execute.after", toolEnded);
+  await ctx.tool.hook("execute.before", async (event) => {
+    const warning = await askCassyGuard(event);
+    if (warning) warnings.set(callKey(event), warning);
+    capSupervisorShell(event);
+    toolStarted(event);
+  });
+  await ctx.tool.hook("execute.after", (event) => { forwardWarning(event); toolEnded(event); });
   await ctx.session.hook("context", mainCheckoutGuidanceFilter());
   listModels = () => ctx.model.list();
 

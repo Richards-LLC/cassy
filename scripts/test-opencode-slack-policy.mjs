@@ -19,12 +19,13 @@ if (process.env.CASSY_TEST_DECISION === 'error') process.exit(1);
 if (process.env.CASSY_TEST_DECISION === 'hang') await new Promise((resolve) => setTimeout(resolve, 60_000));
 if (process.env.CASSY_TEST_DECISION === 'invalid') { console.log('not-json'); process.exit(0); }
 if (process.env.CASSY_TEST_DECISION === 'deny') console.log(JSON.stringify({hookSpecificOutput:{permissionDecision:'deny', permissionDecisionReason:'Use violet.violet_post and the violet skill; reads use violet.violet_read [H-06]'}}));
+else if (process.env.CASSY_TEST_DECISION === 'warn') console.log(JSON.stringify({hookSpecificOutput:{additionalContext:'Warning only, the call proceeds: long call [H-49]'}, systemMessage:'override noted'}));
 else console.log('{}');
 `;
 // Node treats the extensionless executable as CommonJS; use a CJS wrapper.
 await writeFile(join(bin, 'hook.mjs'), stub.split('\n').slice(1).join('\n'));
 await writeFile(join(bin, 'cas'), `#!${process.execPath}\nimport('file://' + __dirname + '/hook.mjs');\n`, { mode: 0o755 });
-const previous = Object.fromEntries(['PATH', 'CAS_SESSION_ID', 'CAS_OPENCODE_SESSION_ID', 'CAS_ROOT', 'PWD', 'CASSY_TEST_DECISION', 'CASSY_TEST_CAPTURE'].map((key) => [key, process.env[key]]));
+const previous = Object.fromEntries(['PATH', 'CAS_SESSION_ID', 'CAS_OPENCODE_SESSION_ID', 'CAS_ROOT', 'PWD', 'CASSY_TEST_DECISION', 'CASSY_TEST_CAPTURE', 'CAS_AGENT_ROLE'].map((key) => [key, process.env[key]]));
 process.env.PATH = bin;
 process.env.CAS_SESSION_ID = 'opencode-test';
 process.env.CAS_OPENCODE_SESSION_ID = 'ses_own';
@@ -32,6 +33,7 @@ process.env.CAS_ROOT = join(root, '.cas');
 process.env.PWD = join(root, '.cas/worktrees/one');
 await mkdir(process.env.PWD, { recursive: true });
 process.env.CASSY_TEST_CAPTURE = captured;
+process.env.CAS_AGENT_ROLE = 'worker';
 const { default: plugin } = await import('../crates/cas-mux/src/opencode_plugin/index.mjs');
 // OpenCode 2.x's plugin context: tool hooks by name, and one event stream for
 // every session on the server.
@@ -366,4 +368,30 @@ test('a guard that gives no answer refuses the call and says so', async () => {
   process.env.PATH = join(root, 'absent');
   await refused();
   process.env.PATH = bin;
+});
+// #3058: a local supervisor asked for 600 s in the foreground and could not be reached for 163 s.
+test("a supervisor's foreground shell wait is capped at 15 s, and a guard's warning reaches the model", async () => {
+  process.env.CASSY_TEST_DECISION = 'warn';
+  const long = { command: 'npm test', timeout: 600_000 };
+  const call = async (input, sessionID = 'ses_own') => {
+    const event = { tool: 'shell', sessionID, id: 'call_cap', input };
+    await hooks['execute.before'](event);
+    return event.input;
+  };
+  assert.deepEqual(await call(long), long, 'a worker keeps its own wait');
+  process.env.CAS_AGENT_ROLE = 'supervisor';
+  assert.deepEqual(await call(long, 'ses_child'), long, 'a subagent does not hold the pane');
+  assert.deepEqual(await call({ ...long, background: true }), { ...long, background: true });
+  assert.equal((await call({ command: 'ls', timeout: 5_000 })).timeout, 5_000);
+  assert.equal((await call({ command: 'npm test' })).timeout, 15_000);
+  assert.equal((await call(long)).timeout, 15_000);
+  assert.deepEqual(JSON.parse(await readFile(captured, 'utf8')).tool_input, long, 'the guard judges what the model asked for');
+  const text = (result) => result.content.map((part) => part.text);
+  const ended = { tool: 'shell', sessionID: 'ses_own', id: 'call_cap', status: 'completed', result: { output: { exitCode: 0 }, content: [{ type: 'text', text: 'ok' }] } };
+  hooks['execute.after'](ended);
+  assert.deepEqual(text(ended.result), ['ok', 'Warning only, the call proceeds: long call [H-49]\n\noverride noted']);
+  assert.deepEqual(ended.result.output, { exitCode: 0 });
+  const next = { ...ended, result: { content: [{ type: 'text', text: 'ok' }] } };
+  hooks['execute.after'](next);
+  assert.deepEqual(text(next.result), ['ok'], 'a warning is given once');
 });

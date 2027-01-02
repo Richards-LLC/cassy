@@ -31,7 +31,15 @@ fn worker_root_scans_are_refused_with_the_scoped_lookup_gh3009() {
         "find / -maxdepth 12 -name cas",
         "find / -path /proc -prune -o -name cas -print",
         "bfs / -name cas",
+        "bfs -j4 -S ids / -name cas",
+        "bfs -j 4 -O3 -D tree -x / -name cas",
+        "bfs -name cas /",
+        "bfs -f / -name cas",
+        "find -D tree -O3 / -name cas",
         "fd -H cas /",
+        "fd -Hd9 cas /",
+        "fd -HId 9 cas /",
+        "fd -Ht f cas /",
         "fdfind --search-path=/ cas",
         "fd -t f -d 9 cas /",
         "rg --files / | rg cas",
@@ -46,10 +54,13 @@ fn worker_root_scans_are_refused_with_the_scoped_lookup_gh3009() {
         "BIN=$(find / -name cas | head -1); echo \"$BIN\"",
         "cd / && find . -name cas",
         "cd / && du -d 1",
+        "cd / && find -name cas",
+        "env -C / find . -name cas",
+        "sudo env --chdir=/ bfs -j 2 -name cas",
     ] {
         let reason = refusal(command, "worker").unwrap_or_else(|| panic!("expected refusal: {command}"));
         assert!(reason.contains("[H-60]"), "{command}: {reason}");
-        assert!(reason.contains("$CARGO_TARGET_DIR") && reason.contains("rg --files"), "{command}: {reason}");
+        assert!(reason.contains("find \"${CARGO_TARGET_DIR:-target}\" -name") && reason.contains("rg --files"), "{command}: {reason}");
     }
 }
 
@@ -58,19 +69,26 @@ fn bounded_scoped_and_quoted_scans_stay_allowed_gh3009() {
     let _env = TestEnvGuard::temp_home();
     for command in [
         "find / -maxdepth 2 -name cas",
+        "bfs -j4 -S ids / -maxdepth 2 -name cas",
+        "bfs -j 4 . -path / -prune -o -name cas",
         "fd -d 2 cas /",
+        "fd -Hd2 cas /",
+        "fd -HId 2 cas /",
         "fd --max-depth=2 cas /",
         "rg --files --max-depth 1 /",
         "ls -la /",
         "find . -name cas -type f | head",
         "find -name cas",
-        "find \"$CARGO_TARGET_DIR\" -name cas",
+        "find \"${CARGO_TARGET_DIR:-target}\" -name cas",
         "find /test/target -path / -prune -o -name cas -print",
         "fd cas src",
         "rg --files -g '*.rs'",
         "ls -R crates",
         "du -sh /test/target",
         "cd /test/crates && find . -name cas",
+        "cd / && env -C /test find . -name cas",
+        "cd / && bash -c 'cd /test && find . -name cas'",
+        "ls -I R /",
         "echo 'find / -name cas'",
         "rg -n 'find / -name' crates",
         "git commit -m 'refuse find / and du /'",

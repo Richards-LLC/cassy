@@ -200,6 +200,23 @@ impl Fixture {
             .unwrap()
     }
 
+    fn pull(&self) -> cas::cloud::SyncResult {
+        let root = self.root.path();
+        self.syncer
+            .pull(
+                &*store::open_store_local(root).unwrap(),
+                &*self.tasks,
+                &*store::open_rule_store_local(root).unwrap(),
+                &*store::open_skill_store_local(root).unwrap(),
+                &*store::open_spec_store(root).unwrap(),
+                &*store::open_event_store(root).unwrap(),
+                &*store::open_prompt_store(root).unwrap(),
+                &*store::open_file_change_store(root).unwrap(),
+                &*store::open_commit_link_store(root).unwrap(),
+            )
+            .unwrap()
+    }
+
     fn append_local_note(&self, note: &str) {
         let config = CloudConfig::load_from_cas_dir(self.root.path()).unwrap();
         store::SyncingTaskStore::new(Arc::clone(&self.tasks), Arc::clone(&self.queue))
@@ -538,4 +555,80 @@ async fn peer_close_that_declined_the_local_anchor_ends_the_stuck_park_cas_9778(
         assert!(fixture.queue.list_all(100).unwrap().is_empty(), "team={team}");
         assert_eq!(fixture.remote.lock().unwrap().0.status, TaskStatus::Closed);
     }
+}
+
+/// cassy#3087: an older build parked the refused upload with its `open` text,
+/// and the pull cursor moved past the Cloud row. The task then changed here.
+#[tokio::test]
+async fn parked_stale_open_payload_reconciles_from_the_local_task_row() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    for team in [true, false] {
+        for (status, outcome) in [
+            (TaskStatus::Closed, Some("reconciled")),
+            (TaskStatus::InProgress, None),
+        ] {
+            let fixture = Fixture::new(team, true, Some(TaskStatus::Open)).await;
+            fixture.remote.lock().unwrap().0.updated_at = "2026-11-22T16:00:00Z".parse().unwrap();
+            let mut local = fixture.tasks.get("cas-revision-park").unwrap();
+            local.status = status;
+            local.closed_at = (status == TaskStatus::Closed).then(chrono::Utc::now);
+            local.deliverables = Default::default();
+            fixture.tasks.update(&local).unwrap();
+            rusqlite::Connection::open(fixture.root.path().join("cas.db"))
+                .unwrap()
+                .execute(
+                    "UPDATE sync_queue SET payload=json_set(payload, '$.status', 'open'), retry_count=5,
+                         last_reason='revision_conflict', last_outcome='reconciliation_required',
+                         last_error='revision_reconciliation_required: inspect'",
+                    [],
+                )
+                .unwrap();
+
+            let pulled = fixture.pull();
+            let row = fixture.queue.list_all(10).unwrap().remove(0);
+            let text: Task = serde_json::from_str(row.payload.as_deref().unwrap()).unwrap();
+            assert_eq!(text.status, status, "team={team}: {pulled:?}");
+            assert_eq!(row.last_outcome.as_deref(), outcome, "team={team} {status}");
+            assert_eq!(row.last_reason, None, "team={team} {status}");
+
+            fixture.sync();
+            assert_eq!(fixture.remote.lock().unwrap().0.status, status, "team={team}");
+            assert!(fixture.queue.list_all(10).unwrap().is_empty(), "team={team} {status}");
+        }
+    }
+}
+
+#[test]
+fn verbose_queue_sends_a_revision_conflict_to_a_full_pull_before_any_retry() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let root = tempfile::tempdir().unwrap();
+    let queue = SyncQueue::open(root.path()).unwrap();
+    queue.init().unwrap();
+    common::make_cloud_config("http://127.0.0.1:1").save_to_cas_dir(root.path()).unwrap();
+    for (id, reason) in [("conflicted", "revision_conflict"), ("limited", "sync_limit_exceeded")] {
+        queue
+            .enqueue(EntityType::Entry, id, cas::cloud::SyncOperation::Upsert, Some("{}"))
+            .unwrap();
+        let rows = queue.list_all(10).unwrap();
+        let row = rows.iter().find(|row| row.entity_id == id).unwrap();
+        queue.park_failed(row.id, "refused", 5).unwrap();
+        queue.record_row_outcome(row.id, "rejected", Some(reason)).unwrap();
+    }
+    let output = assert_cmd::Command::new(cas::test_paths::cas_binary())
+        .current_dir(root.path())
+        .args(["cloud", "queue", "--verbose"])
+        .env("CAS_ROOT", root.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let (conflicted, limited) = {
+        let (a, b) = (text.find("conflicted").expect(&text), text.find("limited").expect(&text));
+        if a < b { (&text[a..b], &text[b..]) } else { (&text[a..], &text[b..a]) }
+    };
+    let steps = ["cas cloud pull --full", "cas cloud conflicts --json", "cas cloud sync"]
+        .map(|step| conflicted.find(step).expect(&text));
+    assert!(steps.is_sorted(), "{text}");
+    assert!(!conflicted.contains("--retry"), "{text}");
+    assert!(limited.contains("cas cloud queue --retry --ids"), "{text}");
 }

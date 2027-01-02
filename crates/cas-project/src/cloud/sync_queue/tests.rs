@@ -2128,3 +2128,40 @@ fn conflict_journal_keeps_a_bounded_history_per_entity() {
     assert_eq!(queue.unreviewed_conflict_count().unwrap(), KEPT + 2,
         "another entity's history is untouched");
 }
+
+/// cassy#3087: the queued text of a refused upload can be older than the task.
+/// The task row decides when a parked row is asked for again, once per status,
+/// and the rebuilt text decides whether it leaves with this pull.
+#[test]
+fn a_parked_task_is_replayed_once_per_local_status_and_settles_on_its_rebuilt_text() {
+    use crate::cloud::sync_queue::PulledBase;
+    use cas_types::{Task, TaskStatus};
+    let (temp, queue) = create_test_queue();
+    let tasks = crate::store::open_task_store_local(temp.path()).unwrap();
+    let mut task = Task::new("cas-stale".into(), "stale".into());
+    tasks.add(&task).unwrap();
+    let text = |task: &Task| serde_json::to_string(task).unwrap();
+    queue.enqueue(EntityType::Task, &task.id, SyncOperation::Upsert, Some(&text(&task))).unwrap();
+    let row = || queue.list_all(1).unwrap().remove(0);
+    queue.park_failed(row().id, "refused", 5).unwrap();
+    queue.record_row_outcome(row().id, "rejected", Some("revision_conflict")).unwrap();
+    let replay = || queue.revision_conflicts(EntityType::Task, None, "p", 5).unwrap()[0].1;
+    let park = || queue.park_revision_conflicts(EntityType::Task, "cas-stale", None, 5).unwrap();
+
+    assert!(!replay(), "an incremental pull comes first for an open task");
+    park();
+    assert!(replay(), "the incremental pull did not settle it");
+    park();
+    assert!(!replay(), "nothing changed since it was parked");
+    task.status = TaskStatus::Closed;
+    tasks.update(&task).unwrap();
+    assert!(row().payload.unwrap().contains(r#""status":"open""#));
+    assert!(replay(), "closed here after it was parked");
+    park();
+    assert!(!replay(), "the close was replayed already");
+
+    queue.reconcile_pulled_revision(
+        EntityType::Task, &task.id, None, Some(8), 5, PulledBase::Refused, |_| Ok(text(&task)),
+    ).unwrap();
+    assert_eq!((row().last_outcome.as_deref(), row().retry_count), (Some("reconciled"), 0));
+}

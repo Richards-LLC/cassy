@@ -1578,7 +1578,9 @@ impl CasCore {
                     task_store.as_ref(), &parking, &task, &close_snapshot,
                     "TRAIN OWNER REVIEW REQUIRED", &message, None, false, None,
                     req.reason.as_deref(),
-                    if without_delivery { ParkSource::NoDelivery } else { ParkSource::Delivery },
+                    if without_delivery { ParkSource::NoDelivery } else {
+                        ParkSource::Branch { repo: &close_project_root, target: &resolved_parent_branch }
+                    },
                 ).map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
                 return Ok(Self::success(message));
             }
@@ -1607,6 +1609,8 @@ impl CasCore {
         if (no_code_without_own_commits || evidence_without_own_commits)
             && close_disposition != TaskCloseDisposition::NegativeResult
         {
+            task.deliverables.files_changed.clear();
+            task.deliverables.delivery_boundary = None;
             let retired: Vec<String> = task
                 .deliverables
                 .factory_branch_anchor

@@ -1395,6 +1395,14 @@ fn bound_candidate(root: &Path, dispatch: &VerificationDispatch) -> Result<Optio
 }
 
 impl Candidate {
+    fn changed_paths(&self) -> Result<Vec<String>, String> {
+        let mut files = crate::delivery_identity::changed_paths(
+            &self.repository, &self.target_sha, &self.proof.head_commit,
+        ).ok_or_else(|| "could not measure the bound verification candidate diff".to_string())?;
+        files.sort_unstable();
+        Ok(files)
+    }
+
     pub fn directory(&self) -> Result<PathBuf, String> {
         let key = candidate_manifest_key(self)?;
         Ok(self.cas_root.join("verification-candidates").join(key))
@@ -2942,7 +2950,7 @@ impl CasCore {
                     "cached candidate identity does not match the requested proof",
                 ));
             }
-            return Ok(candidate);
+            return self.record_candidate(task, candidate);
         }
         std::fs::create_dir_all(&directory).map_err(|error| {
             fail(format!("could not create candidate directory {}: {error}", directory.display()))
@@ -3027,9 +3035,22 @@ impl CasCore {
             inherited_supervisor_call,
         };
         write_once(&manifest, &candidate).map_err(fail)?;
+        self.record_candidate(task, candidate)
+    }
+
+    fn record_candidate(&self, task: &Task, candidate: Candidate) -> Result<Candidate, McpError> {
+        let files = candidate.changed_paths().map_err(fail)?;
         let store = self.open_task_store()?;
         let mut current = store.get(&task.id).map_err(fail)?;
+        if current.is_terminal() || current.status != task.status
+            || current.deliverables.delivery_cycle != task.deliverables.delivery_cycle
+            || current.deliverables.factory_branch_anchor != task.deliverables.factory_branch_anchor
+            || current.deliverables.work_target != task.deliverables.work_target
+        {
+            return Err(fail("delivery changed during candidate preparation"));
+        }
         let expected = current.clone();
+        current.deliverables.files_changed = files;
         let marker = "PREMERGE CANDIDATE PREPARATION";
         if !current
             .notes
@@ -3044,6 +3065,10 @@ impl CasCore {
                 candidate.proof.head_commit,
                 candidate.tree
             ));
+        }
+        if current.notes != expected.notes
+            || current.deliverables.files_changed != expected.deliverables.files_changed
+        {
             store.update_if_current(&current, &expected).map_err(fail)?;
         }
         Ok(candidate)

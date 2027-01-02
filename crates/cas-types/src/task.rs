@@ -568,6 +568,15 @@ pub struct PublishedDelivery {
     pub observed_at: DateTime<Utc>,
 }
 
+/// The fork point of one delivery from its target, measured before it landed.
+/// Landing moves the target over `tip`, so Git alone cannot recover it later.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeliveryBoundary {
+    pub target_branch: String,
+    pub base: String,
+    pub tip: String,
+}
+
 /// CI evidence under which a published factory merge was admitted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -704,6 +713,11 @@ pub struct TaskDeliverables {
     /// Files changed (excluding deletions)
     #[serde(default)]
     pub files_changed: Vec<String>,
+
+    /// Where `files_changed` was measured from when Cassy parked the delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_boundary: Option<DeliveryBoundary>,
+
     /// Commit hash created during auto-commit (if any)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_hash: Option<String>,
@@ -966,6 +980,8 @@ struct TaskDeliverablesObject {
     #[serde(default)]
     files_changed: Vec<String>,
     #[serde(default)]
+    delivery_boundary: Option<DeliveryBoundary>,
+    #[serde(default)]
     commit_hash: Option<String>,
     #[serde(default)]
     merge_commit: Option<String>,
@@ -1033,6 +1049,7 @@ impl From<TaskDeliverablesObject> for TaskDeliverables {
             negative_result: value.negative_result,
             evidence_only: value.evidence_only,
             files_changed: value.files_changed,
+            delivery_boundary: value.delivery_boundary,
             commit_hash: value.commit_hash,
             merge_commit: value.merge_commit,
             delivery_pr_number: value.delivery_pr_number,

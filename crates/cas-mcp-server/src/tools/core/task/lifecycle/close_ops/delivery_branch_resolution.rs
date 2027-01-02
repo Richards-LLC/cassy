@@ -918,10 +918,12 @@ pub(crate) fn task_without_own_commits_judged(
     named_only: bool,
 ) -> bool {
     let delivery = &task.deliverables;
+    let measured_at_anchor = delivery.delivery_boundary.as_ref()
+        .is_some_and(|boundary| delivery.factory_branch_anchor.as_ref() == Some(&boundary.tip));
     if task.task_type == TaskType::Epic
         || receipt.is_some()
         || delivery.integration_batch.is_some()
-        || !delivery.files_changed.is_empty()
+        || (!delivery.files_changed.is_empty() && !measured_at_anchor)
         || delivery.commit_hash.is_some()
         || delivery.merge_commit.is_some()
         || delivery.delivery_pr_merge_commit.is_some()

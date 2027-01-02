@@ -1999,7 +1999,7 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
         git(&["init", "--quiet"]);
         std::fs::write(repo.path().join(".gitignore"), "node_modules/\nsource-report.txt\ne2e/.results/\n").unwrap();
         std::fs::write(repo.path().join("package.json"), "{}").unwrap();
-        let file = "e2e/retry.spec.ts";
+        let file = if runner == "playwright" { "e2e/retry fails.spec.ts" } else { "e2e/retry.spec.ts" };
         std::fs::create_dir_all(repo.path().join("e2e")).unwrap();
         std::fs::write(repo.path().join(file), "test('fails', async () => { expect(1).toBe(2); });\n").unwrap();
         // A deterministic failure that writes a trace, as Playwright does.
@@ -2013,6 +2013,19 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
                 "apiKey":secret
             }]
         }]});
+        // Playwright 1.66.1's report of a timeout: the first error has no location.
+        let payload = if runner == "vitest" { payload } else { json!({"config":{"rootDir":repo.path().join("e2e")},"errors":[],"suites":[{
+            "title":"retry fails.spec.ts","file":"retry fails.spec.ts","line":0,"column":0,"specs":[{
+                "title":"fails","file":"retry fails.spec.ts","line":1,"column":1,"tests":[{
+                    "expectedStatus":"passed","projectId":"chromium","projectName":"chromium","status":"unexpected","results":[{
+                        "status":"timedOut","retry":0,"errors":[{"message":format!("timeout token={secret}")},
+                            {"message":secret,"location":{"file":repo.path().join(file),"line":1,"column":43}}],
+                        "attachments":[{"name":"trace","path":"OUT/retry-fails-chromium/trace.zip"},
+                            {"name":"error-context","path":"OUT/retry-fails-chromium/missing.md"}]
+                    }]
+                }]
+            }]
+        }]}) };
         std::fs::write(repo.path().join("failure.json"), payload.to_string()).unwrap();
         let script = if runner == "playwright" {
             let stale = repo.path().join("e2e/.results/journeys");
@@ -2022,7 +2035,8 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
                 receipts=${JOURNEY_RECEIPTS:-${JOURNEY_OUTPUT:-e2e/.results}/journeys}\n\
                 mkdir -p \"$receipts\" && (set -C; printf journeys > \"$receipts/receipt-owner.json\")\n\
                 mkdir -p \"$out/retry-fails-chromium\" && printf trace > \"$out/retry-fails-chromium/trace.zip\"\n\
-                printf '{\"errors\":[],\"suites\":[]}' > \"$PLAYWRIGHT_JSON_OUTPUT_FILE\"\nexit 1\n"
+                echo token=fixture-credential-7b09 >&2\n[ -e no-report ] && exit 1\n\
+                sed \"s|OUT|$out|g\" failure.json > \"$PLAYWRIGHT_JSON_OUTPUT_FILE\"\nexit 1\n"
         } else {
             "#!/bin/sh\nreport=; prev=\nfor arg in \"$@\"; do [ \"$prev\" = --outputFile ] && report=$arg; prev=$arg; done\n\
                 cp failure.json \"$report\"\nprintf '%s\\n' \"$report\" > source-report.txt\nexit 1\n"
@@ -2049,6 +2063,20 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
             assert_eq!(std::fs::read(kept[0].join("playwright-output/0/retry-fails-chromium/trace.zip")).unwrap(), b"trace");
             assert_eq!(std::fs::read(kept[0].join("playwright-output/0/journeys/receipt-owner.json")).unwrap(), b"journeys");
             assert_eq!(std::fs::read(repo.path().join("e2e/.results/journeys/receipt-owner.json")).unwrap(), b"desktop-light");
+            let replay = |cas_root: &Path| format!("Replay from the repository root, changes committed: \
+                cas factory worker-check --cas-root {} -- playwright 'e2e/retry fails.spec.ts'", cas_root.display());
+            let (kept, root) = (kept[0].display(), cas_root.path());
+            assert_eq!(message, format!("playwright stability failed: {file} :: fails\n\
+                Failed: [chromium] {file}:1:1, error at {file}:1:43\n\
+                Trace: {kept}/playwright-output/0/retry-fails-chromium/trace.zip\n\
+                Full report: {kept}/report-0.json\n{}", replay(root)));
+            // A setup failure writes no report and no trace: its raw output stays in the log it names.
+            std::fs::write(repo.path().join("no-report"), "").unwrap();
+            let message = format!("{:#}", execute_tests(root, repo.path(), &head, runner, None, &[id(file, "fails")], None, &[]).unwrap_err());
+            let log = message.lines().find_map(|line| line.strip_prefix("Run log: ")).expect(&message);
+            assert!(std::fs::read_to_string(log).unwrap().contains(secret));
+            assert!(message.contains("No trace or error context was recorded.") && message.ends_with(&replay(root)), "{message}");
+            assert!(!message.contains(secret) && !message.contains("Full report"), "{message}");
         } else {
             let temporary = std::fs::read_to_string(repo.path().join("source-report.txt")).unwrap();
             assert!(!Path::new(temporary.trim()).exists());

@@ -335,6 +335,13 @@ async fn dispatch_tool(
             format!("{name} requires a top-level `action` argument. {hint}"), None,
         ));
     }
+    // Serde's unknown-field error quotes the supplied key, which can itself be a credential.
+    if name == "guide"
+        && let Some(fields) = route.attr.input_schema.get("properties").and_then(|v| v.as_object())
+        && context.arguments.as_ref().is_some_and(|args| args.keys().any(|key| !fields.contains_key(key)))
+    {
+        return Err(rmcp::ErrorData::invalid_params("Unknown Guide parameter. Check the tool schema.", None));
+    }
     (route.call)(context).await.and_then(completed_tool_call)
 }
 

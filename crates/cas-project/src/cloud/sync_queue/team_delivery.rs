@@ -57,10 +57,13 @@ fn delivery_digest(value: &serde_json::Value) -> Option<String> {
 }
 
 fn personal_rows(conn: &Connection) -> Result<Vec<QueuedSync>, CasError> {
+    if !SyncQueue::has_queue_table(conn)? {
+        return Ok(Vec::new());
+    }
     let mut stmt = conn.prepare(
         "SELECT id, entity_type, entity_id, operation, payload, team_id, project_id,
          created_at, retry_count, last_error, last_outcome, last_reason, failed_client_version
-         FROM sync_queue WHERE team_id = '' ORDER BY id",
+         FROM sync_queue WHERE COALESCE(team_id, '') = '' ORDER BY id",
     )?;
     Ok(stmt
         .query_map([], SyncQueue::map_row)?

@@ -11,6 +11,8 @@
 //! the entity. Keeping it beside the sync queue also keeps it next to the push
 //! machinery that has to send it back as the base revision.
 
+use std::collections::HashMap;
+
 use chrono::Utc;
 use cas_store::{CommitStep, StoreError};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -77,10 +79,11 @@ pub fn wire_revision(raw: &serde_json::Value) -> Option<i64> {
 
 impl SyncQueue {
     /// Rejected writes of one entity type in this pull's scope, including
-    /// exhausted rows. The bool requests one full inventory for a fresh
-    /// rejection or manual retry (for tasks, only a rejected park or close,
-    /// which outranks an older Cloud row); other writes retain their ordinary
-    /// incremental-pull contract.
+    /// exhausted rows. The bool requests one full inventory: for a fresh
+    /// rejection (of a task, only when it is parked or closed here; an active
+    /// one first gets the ordinary incremental pull), for a manual retry, and
+    /// for a held task that no full inventory answered in its local status.
+    /// That status comes from the task row: the queued payload can be older.
     pub fn revision_conflicts(
         &self,
         entity_type: EntityType,
@@ -91,7 +94,12 @@ impl SyncQueue {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT entity_id, project_id, payload,
-                    COALESCE(last_outcome, '') != 'reconciliation_required' OR retry_count < ?2
+                    CASE WHEN COALESCE(last_outcome, '') != 'reconciliation_required'
+                        THEN entity_type!='task' OR NOT EXISTS(SELECT 1 FROM tasks WHERE tasks.id=entity_id
+                            AND tasks.status NOT IN ('awaiting_merge', 'closed', 'cancelled'))
+                        ELSE retry_count < ?2
+                            OR (entity_type='task' AND EXISTS(SELECT 1 FROM tasks WHERE tasks.id=entity_id
+                                AND COALESCE(last_error, '') NOT LIKE '%; local status ' || tasks.status)) END
              FROM sync_queue WHERE entity_type=?3 AND operation='upsert'
                AND team_id=?1 AND last_reason='revision_conflict'",
         )?;
@@ -105,13 +113,24 @@ impl SyncQueue {
             let body = payload.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
             let origin = route.as_deref().or_else(|| body.as_ref()?.get("origin_project")?.as_str());
             if origin.is_none_or(|origin| crate::cloud::project_ids_match(origin, project_id)) {
-                let delivered = entity_type != EntityType::Task || body.as_ref().is_some_and(|body| matches!(
-                    body.get("status").and_then(serde_json::Value::as_str),
-                    Some("awaiting_merge" | "closed" | "cancelled")));
-                conflicts.push((id, replay && delivered));
+                conflicts.push((id, replay));
             }
         }
         Ok(conflicts)
+    }
+
+    /// Local status of each task whose upload the pulled scope refused, by ID.
+    /// Read when a full inventory is requested, so that a status set while the
+    /// answer is on its way is not taken for an answered one.
+    pub fn refused_task_statuses(&self, team: Option<&str>) -> Result<HashMap<String, String>, CasError> {
+        let conn = self.conn.lock().unwrap();
+        let mut rows = conn.prepare(
+            "SELECT tasks.id, tasks.status FROM sync_queue AS queued JOIN tasks ON tasks.id=queued.entity_id
+             WHERE entity_type='task' AND operation='upsert' AND queued.team_id=?1 AND last_reason='revision_conflict'",
+        )?;
+        let statuses = rows.query_map(params![team.unwrap_or("")], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(statuses)
     }
 
     /// Whether the pulled scope (`team`, or personal) refused this task's upload.
@@ -163,7 +182,9 @@ impl SyncQueue {
     /// replaced. For the same reason [`PulledBase::Replaced`] refreshes the
     /// text queued in the other scope too, and nothing else of it: this pull
     /// says nothing about that scope's refusals. Without a `revision` only the
-    /// text changes. The reader must only read the local store: the SQLite
+    /// text changes. A refused task upload leaves with this pull when its rebuilt
+    /// text is parked or closed, or when the caller settled a refused park
+    /// (`replay_park`); the replaced text has no say. The reader must only read the local store: the SQLite
     /// write lock keeps a concurrent mutation from enqueueing between that read
     /// and this update.
     #[allow(clippy::too_many_arguments)]
@@ -175,6 +196,7 @@ impl SyncQueue {
         revision: Option<i64>,
         max_retries: i32,
         base: PulledBase,
+        replay_park: bool,
         mut read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
     ) -> Result<(), CasError> {
         let mut conn = self.conn.lock().unwrap();
@@ -214,12 +236,12 @@ impl SyncQueue {
                     last_error=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_error END,
                     last_outcome=CASE
                         WHEN last_reason='revision_conflict' AND entity_type='task'
-                            AND json_extract(payload, '$.status') IN ('awaiting_merge', 'closed', 'cancelled')
+                            AND (?3 OR json_extract(?2, '$.status') IN ('awaiting_merge', 'closed', 'cancelled'))
                             THEN 'reconciled'
                         WHEN last_reason='revision_conflict' THEN NULL ELSE last_outcome END,
                     last_reason=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_reason END
                  WHERE id=?1",
-                params![id, payload],
+                params![id, payload, replay_park],
             )?;
         }
         if let Some(revision) = revision {
@@ -235,13 +257,18 @@ impl SyncQueue {
     }
 
     /// Hold the pulled scope's refused uploads of one row until an operator or
-    /// a later pull settles them. The other scope's stay as they are.
+    /// a later pull settles them. The other scope's stay as they are. 
+    /// `asked_in` is a task's status when this pull asked for a full inventory
+    /// ([`Self::refused_task_statuses`]). The error then ends with it, and
+    /// [`Self::revision_conflicts`] waits for another status. `None`, as in an
+    /// incremental pull, keeps what an earlier inventory recorded.
     pub fn park_revision_conflicts(
         &self,
         entity_type: EntityType,
         entity_id: &str,
         team: Option<&str>,
         max_retries: i32,
+        asked_in: Option<&str>,
     ) -> Result<usize, CasError> {
         // A pass that will be repeated parks nothing: a parked row is not asked for again.
         if cas_store::wait_budget::gave_up_busy() {
@@ -250,9 +277,12 @@ impl SyncQueue {
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute(
             "UPDATE sync_queue SET retry_count=?3, last_outcome='reconciliation_required',
-                last_error='revision_reconciliation_required: inspect cas cloud conflicts --json and cas cloud queue --verbose; resolve the lifecycle or missing Cloud row before retrying'
+                last_error=CASE WHEN ?5 IS NULL AND last_outcome='reconciliation_required'
+                    AND last_error LIKE '%; local status %' THEN last_error
+                    ELSE 'revision_reconciliation_required: inspect cas cloud conflicts --json and cas cloud queue --verbose; resolve the lifecycle or missing Cloud row before retrying'
+                    || COALESCE('; local status ' || ?5, '') END
              WHERE entity_type=?1 AND entity_id=?2 AND team_id=?4 AND last_reason='revision_conflict'",
-            params![entity_type.as_str(), entity_id, max_retries, team.unwrap_or("")],
+            params![entity_type.as_str(), entity_id, max_retries, team.unwrap_or(""), asked_in],
         )?)
     }
 

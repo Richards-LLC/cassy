@@ -139,7 +139,7 @@ function sheet(options: {
   listing?: (root: string, path: string) => BrowseListing;
   result?: LaunchResult | Promise<LaunchResult>;
   listedAfter?: number;
-  profiles?: LaunchProfiles | ((target?: LaunchTarget, machineId?: string) => Promise<LaunchProfiles>);
+  profiles?: LaunchProfiles | ((target?: LaunchTarget, machineId?: string, profile?: string) => Promise<LaunchProfiles>);
   grantError?: SessionLaunchGrantError;
   grantWait?: Promise<void>;
   ended?: string;
@@ -150,7 +150,7 @@ function sheet(options: {
     machines: () => options.machines,
     currentMachineId: () => options.current ?? options.machines[0]?.id,
     projects: async (machineId) => { calls.projects.push(machineId); return options.catalog ?? { projects: [], browse_roots: [] }; },
-    profiles: async (machineId, _signal, target?: LaunchTarget) => typeof options.profiles === "function" ? options.profiles(target, machineId) : options.profiles ?? {},
+    profiles: async (machineId, _signal, target, profile) => typeof options.profiles === "function" ? options.profiles(target, machineId, profile) : options.profiles ?? {},
     browse: async (_machine, root, path) => { calls.browsed.push([root, path]); return options.listing!(root, path); },
     launch: async (machineId, request) => { calls.launches.push({ machineId, request }); return options.result ?? { ok: true, session: "new-otter-1", attached: false }; },
     reportLaunchTiming: (machineId, timing) => { calls.timings.push({ machineId, timing }); },
@@ -620,6 +620,83 @@ describe("accounts (cas-9666)", () => {
     pick(dialog(), 'input[name="launch-model"]');
     submit(dialog());
     await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", model: "lmstudio/mlx/fresh:7b" }));
+
+    document.body.innerHTML = "";
+    let late!: (profiles: LaunchProfiles) => void;
+    const requests: string[] = [];
+    const work = { name: "work", is_default: false, logged_in: false };
+    const routed = sheet({ machines: [ATLAS], catalog: CATALOG, result: { ok: false, status: 422, code: "model_unavailable" }, profiles: async (target, _, profile) => {
+      if (requests.length || profile) requests.push(profile ?? "main");
+      if (!profile) return {
+        ...ACCOUNTS,
+        gateway: { available: true, preselected: "gateway", clients: ["codex"], supervisor_clients: ["codex"] },
+        opencode: { installed: true, profiles: [
+          { name: "main", is_default: true, logged_in: false, models: [...models, { id: "local/home", checked: true, local: true }] },
+          { ...work },
+        ] },
+      };
+      if (requests.length === 1) return new Promise<LaunchProfiles>((resolve) => { late = resolve; });
+      if (requests.length === 2) throw new Error("probe failed");
+      return { opencode: { installed: true, profiles: [{ name: "main", is_default: true, logged_in: false }, { ...work, models: target ? models : [] }] } };
+    } });
+    routed.sheet.open();
+    await flush();
+    pick(routed.dialog(), 'input[name="launch-project"]');
+    await flush();
+    pick(routed.dialog(), 'input[name="launch-cli"][value="opencode"]');
+    pick(routed.dialog(), 'input[name="launch-model"]');
+    pick(routed.dialog(), 'input[name="launch-account"][value="work"]');
+    expect(routed.dialog().textContent).toContain("Finding OpenCode");
+    pick(routed.dialog(), 'input[name="launch-account"][value="main"]');
+    pick(routed.dialog(), 'input[name="launch-account"][value="work"]');
+    await flush();
+    expect(routed.dialog().textContent).toContain("couldn't list");
+    q(routed.dialog(), '[data-launch-action="retry-accounts"]').click();
+    await flush();
+    late({ opencode: { installed: true, profiles: [{ ...work, models: [] }] } });
+    await flush();
+    expect(requests).toEqual(["work", "work", "work"]);
+    expect(routed.dialog().textContent).not.toContain("local/home");
+    expect(routed.dialog().querySelector("input[name=launch-model]:checked")).toBeNull();
+    submit(routed.dialog());
+    await flush();
+    expect(routed.calls.launches).toEqual([]);
+    pick(routed.dialog(), 'input[name="launch-model"]');
+    submit(routed.dialog());
+    await vi.waitFor(() => expect(routed.calls.launches[0]?.request).toEqual({
+      target: CAS_SRC, supervisor_cli: "opencode", profile: "work", model: "lmstudio/mlx/fresh:7b", routing: "gateway",
+    }));
+    await flush();
+    expect(requests.slice(3)).toEqual(["work"]);
+    expect(routed.dialog().querySelector("input[name=launch-model]:checked")).toBeNull();
+    pick(routed.dialog(), 'input[name="launch-account"][value="main"]');
+    expect(routed.dialog().textContent).toContain("local/home");
+  });
+
+  it("keeps main's models when a refresh finds the last named OpenCode profile gone", async () => {
+    const model: LaunchModel = { id: "local/home", checked: true, local: true };
+    const { sheet: s, calls, dialog } = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: async (_target, _machine, profile) => {
+      if (profile === "work") throw Object.assign(new Error("gone"), { code: "invalid_profile" });
+      if (profile) return { opencode: { installed: true, profiles: [], models: [model] } };
+      return { ...ACCOUNTS, opencode: { installed: true, profiles: [
+        { name: "main", is_default: true, logged_in: false, detail: "OpenCode did not answer." }, { name: "work", is_default: false, logged_in: false },
+      ] } };
+    } });
+    s.open();
+    await flush();
+    pick(dialog(), 'input[name="launch-project"]');
+    await flush();
+    pick(dialog(), 'input[name="launch-cli"][value="opencode"]');
+    pick(dialog(), 'input[name="launch-account"][value="work"]');
+    await flush();
+    expect(q<HTMLInputElement>(dialog(), 'input[name="launch-account"]:checked').value).toBe("main");
+    expect(dialog().textContent).toContain("OpenCode did not answer.");
+    q(dialog(), '[data-launch-action="retry-accounts"]').click();
+    await flush();
+    expect(dialog().querySelector('input[name="launch-account"]')).toBeNull();
+    pick(dialog(), 'input[name="launch-model"]');
+    submit(dialog());
+    await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", model: "local/home" }));
   });
 
   it("moves a supervisor the next machine doesn't have to one it does, says so, and gives the choice back where it can run", async () => {

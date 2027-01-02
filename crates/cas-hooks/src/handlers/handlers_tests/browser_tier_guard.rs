@@ -183,3 +183,44 @@ fn cas_c082_affected_and_targeted_runs_and_supervisor_full_are_allowed() {
         assert_ne!(value["permissionDecision"], "deny", "{command}");
     }
 }
+
+/// A demoted guard's advisory must not read as a refusal: the browser-tier
+/// heading said "--full is refused here" on a call that then ran.
+#[test]
+fn an_allowed_advisory_never_claims_the_call_was_refused() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let full = "scripts/journey-eval.sh /artifacts/cas-fixture --full";
+    let answer = |command: &str| {
+        let out = handle_pre_tool_use(&request(command, "worker"), None).unwrap();
+        serde_json::to_value(out).unwrap()["hookSpecificOutput"].clone()
+    };
+    for (code, command) in [
+        ("[H-08]", full),
+        ("[H-10]", "npx vercel logs"),
+        ("[H-15]", "git push --no-verify"),
+        ("[H-05]", "cargo fmt"),
+    ] {
+        let out = answer(command);
+        assert_ne!(out["permissionDecision"], "deny", "{command}");
+        let advisory = out["additionalContext"].as_str().expect(command);
+        assert!(advisory.contains(code), "{command}: {advisory}");
+        let advice = advisory
+            .strip_prefix("Warning only, the call proceeds: Cassy did not refuse it, so no retry is needed. Advice: ")
+            .unwrap_or_else(|| panic!("{command}: {advisory}"));
+        for claim in ["🚫", "refused", "DENIED", "BLOCKED"] {
+            assert!(!advice.contains(claim), "{command}: {advice}");
+        }
+    }
+
+    // A later hard denial wins, and carries no "the call proceeds".
+    let denied = answer(&format!("{full}; cargo test"));
+    assert_eq!(denied["permissionDecision"], "deny");
+    assert!(denied["permissionDecisionReason"].as_str().unwrap().contains("[H-03]"), "{denied}");
+    assert!(denied["additionalContext"].is_null(), "{denied}");
+
+    // Codex rejects PreToolUse context, so it gets none and still proceeds.
+    env.set("CAS_HOOK_HARNESS", "codex");
+    let codex = answer(full);
+    assert_ne!(codex["permissionDecision"], "deny");
+    assert!(codex["additionalContext"].is_null(), "{codex}");
+}

@@ -383,7 +383,7 @@ pub fn gate_with_overrides(cas_root: &Path, epic: &Task, release_notes: bool, ac
     Some(crate::gates::tag("G-120", format!(
         "{}: epic {} check {progress}. Run `cas qa post-release start --epic {} --sha <release-sha>` and wait for clean, or record an operator decision note `{OVERRIDE_MARKER} <operator's words>` (valid 6 hours).{watch}",
         if release_notes {
-            format!("RELEASE NOTES BLOCKED (post_release_{state})")
+            format!("RELEASE NOTES NOT CLEARED (post_release_{state})")
         } else {
             format!("POST-RELEASE CHECK {state}")
         },

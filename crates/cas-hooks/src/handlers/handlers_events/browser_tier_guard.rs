@@ -365,7 +365,7 @@ pub(super) fn denial(input: &HookInput) -> Option<String> {
     let mut culprit = None;
     unfiltered(command, 0, &mut culprit).then(|| {
         let mut reason = String::from(
-        "BROWSER TEST TIER: authoring follows cas-playwright-tests; workers run touched vitest files and typecheck; journeys run in batch QA. Iterate on a named spec (tests/example.spec.cjs --workers=1) or canonical --grep journey IDs, preserving original failures, or scripts/journey-eval.sh <task-artifact-dir> (default affected). --full is refused here; leave the full suite to the supervisor.",
+        "BROWSER TEST TIER: authoring follows cas-playwright-tests; workers run touched vitest files and typecheck; journeys run in batch QA. Iterate on a named spec (tests/example.spec.cjs --workers=1) or canonical --grep journey IDs, preserving original failures, or scripts/journey-eval.sh <task-artifact-dir> (default affected). Leave --full and the full suite to the supervisor.",
         );
         if let Some(token) = culprit {
             reason.push_str(&format!(" Could not read `{token}` as a named spec file or a known option."));

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -128,6 +128,45 @@ pub struct ExternalToolConfig {
     /// by supervisors (and a plain non-factory session) and refused for
     /// factory workers.
     pub supervisor_only: bool,
+}
+
+/// A server name reduced for deciding whether a project file already speaks
+/// for that server. Looser than dispatch, which compares names exactly, so a
+/// respelling or the hub's retired name still counts as the project's claim.
+fn claimed_server_key(name: &str) -> String {
+    let key = |name: &str| name.trim().to_ascii_lowercase().replace('-', "_");
+    if key(name) == key(&violet_compatibility().retired_server) {
+        return key(VIOLET_SERVER);
+    }
+    key(name)
+}
+
+/// User `supervisor:` routes that survive a project proxy file: routes to a
+/// server the user file defines and the project file neither defines nor names
+/// in its allowlist. An empty project allowlist opts out of these too, and
+/// worker-callable and any-server (`*`) routes are never inherited.
+fn inherited_supervisor_routes(user: &Config, project: &Config) -> Vec<ExternalToolConfig> {
+    if project.allowlist.is_empty() {
+        return Vec::new();
+    }
+    let claimed: HashSet<String> = project
+        .servers
+        .keys()
+        .chain(project.allowlist.iter().map(|route| &route.server))
+        .map(|name| claimed_server_key(name))
+        .collect();
+    let mut inherited = Vec::new();
+    for route in &user.allowlist {
+        if route.supervisor_only
+            && route.server != "*"
+            && user.servers.contains_key(&route.server)
+            && !claimed.contains(&claimed_server_key(&route.server))
+            && !inherited.contains(route)
+        {
+            inherited.push(route.clone());
+        }
+    }
+    inherited
 }
 
 /// Prefix of a role-scoped allowlist entry (GH #988).
@@ -538,6 +577,7 @@ impl Config {
         if let Some(path) = project_path {
             let mut project = Config::load_from(path)?;
             project.retire_legacy_hub_registration();
+            let inherited = inherited_supervisor_routes(&merged, &project);
             for (name, server) in project.servers {
                 merged.servers.insert(name.clone(), server);
                 sources.insert(name, path.to_path_buf());
@@ -545,7 +585,9 @@ impl Config {
             // Security policy is not union-merged. When a project config is
             // present it is authoritative, including an omitted/empty list;
             // a broader user config must not silently widen project dispatch.
+            // The one exception is `inherited_supervisor_routes`.
             merged.allowlist = project.allowlist;
+            merged.allowlist.extend(inherited);
             merged.delegation = project.delegation;
             // Worker access narrows the allowlist, so it follows the same
             // rule: the project file is authoritative (cas-ff74).
@@ -1206,6 +1248,71 @@ tool = "start_review"
             }]
         );
         assert!(merged.delegation.external_production_verification.is_none());
+    }
+
+    /// A Violet repo's `.cas/proxy.toml` wiped the machine's supervisor-only
+    /// `prowl_image` routes. They now survive, and nothing else does.
+    #[test]
+    fn project_allowlist_inherits_only_unclaimed_user_supervisor_routes() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user.toml");
+        let project = dir.path().join("project.toml");
+        let retired = &violet_compatibility().retired_server;
+        std::fs::write(
+            &user,
+            r#"
+allowlist = [
+    "supervisor:prowl_image.*",
+    "supervisor:mcp__prowl_image__*",
+    "prowl_image.status",
+    "supervisor:*.render",
+    "supervisor:undefined.run",
+    "supervisor:violet.violet_post",
+]
+[servers.prowl_image]
+transport = "stdio"
+command = "/prowl-image"
+[servers.violet]
+transport = "stdio"
+command = "/violet"
+"#,
+        )
+        .unwrap();
+
+        let own_server = "allowlist = [\"violet.*\"]\n[servers.Prowl-Image]\ntransport = \"stdio\"\ncommand = \"/own\"\n";
+        let retired_hub = format!("allowlist = [\"{retired}.read\"]");
+        let retired_route = format!("{retired}.read");
+        for (source, expected) in [
+            // The incident.
+            (
+                r#"allowlist = ["violet.*"]"#,
+                vec!["violet.*", "supervisor:prowl_image.*"],
+            ),
+            // Opt-out, explicit and by omission.
+            ("allowlist = []", vec![]),
+            ("", vec![]),
+            // The project speaks for the server: by route, by definition, and
+            // by the hub's retired name.
+            (
+                r#"allowlist = ["violet.*", "prowl_image.models"]"#,
+                vec!["violet.*", "prowl_image.models"],
+            ),
+            (own_server, vec!["violet.*"]),
+            (
+                retired_hub.as_str(),
+                vec![retired_route.as_str(), "supervisor:prowl_image.*"],
+            ),
+        ] {
+            std::fs::write(&project, source).unwrap();
+            let (merged, _) =
+                Config::load_merged_with_sources_from(Some(&user), Some(&project)).unwrap();
+            let routes: Vec<_> = merged
+                .allowlist
+                .iter()
+                .map(ExternalToolConfig::canonical_entry)
+                .collect();
+            assert_eq!(routes, expected, "project file: {source}");
+        }
     }
 
     #[test]

@@ -80,6 +80,12 @@ When `.cas/proxy.toml` exists its allowlist and delegation sections replace the
 user-scoped values rather than unioning them. This prevents a broader personal
 configuration from silently widening a project's external dispatch policy.
 
+The exception is a user-scoped `supervisor:<server>.<tool>` route. It stays
+callable by supervisors, never by workers, when the project allowlist is
+non-empty, the user file defines that server, and the project file neither
+defines the server nor names it in its allowlist. Set `allowlist = []` in the
+project file to opt out. `supervisor:*.<tool>` routes are not inherited.
+
 ### Supervisor external verification gateway
 
 The first receipted delegation flow is `verification action=external_verify`.

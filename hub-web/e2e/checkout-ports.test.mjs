@@ -29,15 +29,16 @@ test('project selection starts only the servers consumed by the selected tests',
   await writeFile(config, `
     import base from ${JSON.stringify(pathToFileURL(join(hubRoot, 'playwright.config.ts')).href)};
     export default {
-      ...base, reporter: 'dot', workers: 1,
+      // The snapshot setup path is relative to hub-web, not to this scratch config.
+      ...base, globalSetup: undefined, reporter: 'dot', workers: 1,
       projects: base.projects.map(project => ({
         ...project, testDir: ${JSON.stringify(root)}, testMatch: 'chromium.spec.mjs', testIgnore: [],
-      })),
-      webServer: base.webServer.map(server => ({
-        ...server,
-        command: [process.execPath, ${JSON.stringify(server)}, server.command.includes('vite fixtures') ? 'fixtures' : 'journeys']
-          .map(value => JSON.stringify(value)).join(' '),
-        wait: { stdout: /selected-server-ready/ },
+        webServer: {
+          ...project.webServer,
+          command: [process.execPath, ${JSON.stringify(server)}, project.webServer.command.includes('vite fixtures') ? 'fixtures' : 'journeys']
+            .map(value => JSON.stringify(value)).join(' '),
+          wait: { stdout: /selected-server-ready/ },
+        },
       })),
     };
   `);

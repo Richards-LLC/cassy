@@ -408,7 +408,7 @@ pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
 #[cfg(unix)]
 pub use automatic::{LaunchError, Retry, retry_for_code};
-pub use cas_review_facts::verdict::{accept_rejection, direct_verdict};
+pub use cas_review_facts::verdict::{accept_rejection, direct_verdict, open_question, question_route};
 pub mod review_scope;
 mod repair_artifacts;
 mod test_receipts;
@@ -783,6 +783,30 @@ pub fn premerge_verification_refusal(message: impl std::fmt::Display) -> McpErro
             format!("PRE-MERGE VERIFICATION: {message}. Publication or close is held."),
         ),
     )
+}
+
+/// The production browser walk `candidate` still owes before it can land.
+fn owed_batch_qa(core: &CasCore, task: &Task, repo: &Path, target: &str, candidate: &Candidate) -> Option<String> {
+    if task.task_type != cas_types::TaskType::Epic && crate::qa_batch::production::release_owns_visual(&core.cas_root) {
+        return None;
+    }
+    crate::qa_batch::production::admit(&core.cas_root, repo, target,
+        &cas_store::ProductionCandidate { source_sha: candidate.source_sha.clone(),
+            base_sha: candidate.target_sha.clone(), tree: candidate.tree.clone() },
+        Some(&candidate.proof.head_commit), Some(&task.id)).err()
+}
+
+/// A merge held on `dispatch`. Every such hold names the walk still owed, since
+/// approval alone does not land the merge while one is.
+fn review_hold(reason: &str, dispatch: &VerificationDispatch, batch_qa: Option<String>, detail: &str) -> McpError {
+    let batch_note = batch_qa.as_deref().map_or_else(String::new, |refusal|
+        format!(" The approved merge also needs production batch QA; staff its browser walk now: {refusal}."));
+    let mut error = premerge_verification_refusal(format!(
+        "task {}: merge held on verification dispatch {}.{batch_note} {detail}", dispatch.task_id, dispatch.id));
+    error.data = Some(serde_json::json!({
+        "reason": reason, "dispatch_id": dispatch.id, "production_batch_qa": batch_qa,
+    }));
+    error
 }
 
 pub fn queued_dispatch(error: &McpError) -> Option<&str> {
@@ -2613,14 +2637,9 @@ impl CasCore {
                 ) && self.emit_premerge_review_handoff(task, dispatch)?.is_some()
                     && dispatch.state == cas_types::VerificationDispatchState::Pending
                 {
-                    let mut error = premerge_verification_refusal(format!(
-                        "task {}: merge held on verification dispatch {}. An automatic verifier replacement is scheduled on this exact dispatch. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier",
-                        task.id, dispatch.id
-                    ));
-                    error.data = Some(serde_json::json!({
-                        "reason": "verifier_replacement_scheduled", "dispatch_id": dispatch.id,
-                    }));
-                    return Err(error);
+                    return Err(review_hold("verifier_replacement_scheduled", dispatch,
+                        owed_batch_qa(self, task, repo, target, &candidate),
+                        "An automatic verifier replacement is scheduled on this exact dispatch. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier"));
                 }
                 if dispatch.state == cas_types::VerificationDispatchState::TimedOut {
                     return Err(premerge_verification_refusal(format!(
@@ -2646,6 +2665,10 @@ impl CasCore {
                     let current = cas_store::get_verification_dispatch(&self.cas_root, &dispatch.id).map_err(fail)?;
                     let unclaimed = current.state == cas_types::VerificationDispatchState::Pending;
                     let route = if unclaimed { format!(" {}", direct_verdict(dispatch)) } else { route };
+                    let batch_qa = owed_batch_qa(self, task, repo, target, &candidate);
+                    if let Some(question) = open_question(&self.cas_root, &current).map_err(fail)? {
+                        return Err(review_hold("manual_verifier_pending", &current, batch_qa, &question_route(&current, &question)));
+                    }
                     let (reason, holder) = if !unclaimed && automatic::owns(&self.cas_root, &current) {
                         ("automatic_verifier_running", "The automatic verifier is reviewing")
                     } else if unclaimed {
@@ -2653,14 +2676,9 @@ impl CasCore {
                     } else {
                         ("manual_verifier_pending", "A verifier holds")
                     };
-                    let mut error = premerge_verification_refusal(format!(
-                        "task {}: merge held on verification dispatch {} ({:?}). {holder} this exact candidate. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier{}{route}",
-                        task.id, dispatch.id, current.state, if route.is_empty() { "" } else { "." }
-                    ));
-                    error.data = Some(serde_json::json!({
-                        "reason": reason, "dispatch_id": dispatch.id,
-                    }));
-                    return Err(error);
+                    return Err(review_hold(reason, &current, batch_qa, &format!(
+                        "{holder} this exact candidate ({:?}). Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier{}{route}",
+                        current.state, if route.is_empty() { "" } else { "." })));
                 }
                 return Err(premerge_verification_refusal(format!(
                     "task {}: merge held on verification dispatch {} ({:?}); finish this exact verdict before retrying the merge.{route} {}",
@@ -2765,34 +2783,13 @@ impl CasCore {
         if let Err(error) = carryover::record_scope(&self.cas_root, task, &candidate) {
             tracing::warn!(task_id = %task.id, %error, "plan scope not recorded; a merge-only re-park will dispatch a new review");
         }
-        let release_walk_owns = task.task_type != cas_types::TaskType::Epic
-            && crate::qa_batch::production::release_owns_visual(&self.cas_root);
-        let batch_qa = (!release_walk_owns).then(|| crate::qa_batch::production::admit(&self.cas_root, repo, target,
-            &cas_store::ProductionCandidate { source_sha: candidate.source_sha.clone(),
-                base_sha: candidate.target_sha.clone(), tree: candidate.tree.clone() },
-            Some(&candidate.proof.head_commit), Some(&task.id)).err()).flatten();
-        let batch_note = batch_qa.as_deref().map_or_else(String::new, |refusal|
-            format!(" The approved merge also needs production batch QA; staff its browser walk now: {refusal}."));
+        let batch_qa = owed_batch_qa(self, task, repo, target, &candidate);
         if self.emit_premerge_review_handoff(task, &dispatch)?.is_some() || automatic::owns(&self.cas_root, &cas_store::get_verification_dispatch(&self.cas_root, &dispatch.id).map_err(fail)?) {
-            let mut error = fail(format!(
-                "task {}: merge held on verification dispatch {}.{batch_note} Automatic verifier startup is scheduled. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier",
-                task.id, dispatch.id
-            ));
-            error.data = Some(serde_json::json!({
-                "reason": "automatic_verifier_scheduled", "dispatch_id": dispatch.id,
-                "production_batch_qa": batch_qa,
-            }));
-            return Err(error);
+            return Err(review_hold("automatic_verifier_scheduled", &dispatch, batch_qa,
+                "Automatic verifier startup is scheduled. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier"));
         }
-        let mut error = fail(format!(
-            "task {}: merge held on verification dispatch {}.{batch_note} Approval continues the merge automatically; a rejection drops it and wakes you. {}",
-            task.id, dispatch.id, direct_verdict(&dispatch)
-        ));
-        error.data = Some(serde_json::json!({
-            "reason": "manual_verifier_pending", "dispatch_id": dispatch.id,
-            "production_batch_qa": batch_qa,
-        }));
-        Err(error)
+        Err(review_hold("manual_verifier_pending", &dispatch, batch_qa, &format!(
+            "Approval continues the merge automatically; a rejection drops it and wakes you. {}", direct_verdict(&dispatch))))
     }
 
     pub fn build_completion_candidate(

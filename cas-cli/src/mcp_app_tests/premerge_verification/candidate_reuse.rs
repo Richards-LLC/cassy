@@ -261,6 +261,20 @@ async fn carried_review_uses_the_live_production_qa_candidate() {
     };
     let forecast = held.data.as_ref().and_then(|data| data["production_batch_qa"].as_str());
     assert_eq!(forecast.and_then(batch_qa_at).as_deref(), Some(initial.proof.head_commit.as_str()), "{held:?}");
+    // A repeated merge still names the walk, whoever reviews the candidate. The
+    // factory session has no socket, so its replacement is requested, never run.
+    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig { cas_root: root.clone(), ..Default::default() });
+    let staffed = CasCore::with_daemon(root.clone(), None, Some(std::sync::Arc::new(daemon)));
+    staffed.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+    let mut in_session = owner.clone();
+    in_session.factory_session = Some("walk-owed".into());
+    for (core, agent, reason) in [(&core, &owner, "manual_verifier_pending"), (&staffed, &in_session, "verifier_replacement_scheduled")] {
+        core.open_agent_store().unwrap().update(agent).unwrap();
+        let repeated = core.prepare_premerge_verification(&task, repo, branch, "main").unwrap_err().data.unwrap();
+        assert_eq!((repeated["reason"].as_str(), repeated["dispatch_id"].as_str(), repeated["production_batch_qa"].as_str()),
+            (Some(reason), Some(dispatch.id.as_str()), forecast));
+    }
+    core.open_agent_store().unwrap().update(&owner).unwrap();
     rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
         "UPDATE verification_dispatches SET deadline_at = ?2 WHERE id = ?1",
         rusqlite::params![dispatch.id, (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339()],

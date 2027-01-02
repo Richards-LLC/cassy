@@ -734,7 +734,7 @@ impl CasCore {
                                 } else {
                                     conflict.to_string()
                                 };
-                                return Ok(self.mark_pending_close(&req.id, &dispatch.id, launched, Self::tool_error(revalidated(crate::gates::tag("G-68", gate_text::worker_verification_required(
+                                return Ok(self.mark_pending_close(&req.id, &dispatch.id, launched, true, Self::tool_error(revalidated(crate::gates::tag("G-68", gate_text::worker_verification_required(
                                     &req.id,
                                     &gate_text::worker_pending_dispatch(
                                         &req.id, &dispatch.id, &dispatch.owner_agent_id,
@@ -890,12 +890,12 @@ impl CasCore {
                         );
 
                         if is_factory_worker {
-                            return Ok(self.mark_pending_close(&req.id, &dispatch.id, automatic_review, Self::tool_error(revalidated(crate::gates::tag("G-68", gate_text::worker_verification_required(
+                            return Ok(self.mark_pending_close(&req.id, &dispatch.id, automatic_review, true, Self::tool_error(revalidated(crate::gates::tag("G-68", gate_text::worker_verification_required(
                                 &req.id,
                                 &verification_gate,
                             ))))));
                         }
-                        return Ok(self.mark_pending_close(&req.id, &dispatch.id, automatic_review, Self::tool_error(revalidated(crate::gates::tag("G-68", format!(
+                        return Ok(self.mark_pending_close(&req.id, &dispatch.id, automatic_review, true, Self::tool_error(revalidated(crate::gates::tag("G-68", format!(
                             "⚠️ VERIFICATION REQUIRED\n\n\
                                 Task {} requires verification before closing.\n\n\
                                 {}{}\n\n\

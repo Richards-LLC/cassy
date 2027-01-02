@@ -338,7 +338,10 @@ fn a_running_supervisor_moves_to_another_loaded_model_and_keeps_its_conversation
         "npm": "@ai-sdk/openai-compatible",
         "options": {"baseURL": format!("http://127.0.0.1:{}/v1", server.port)},
     });
-    let settings = json!({"provider": {"studio": provider(&first), "bench": provider(&second)}});
+    let mut bench = provider(&second);
+    bench["models"] = json!({"org/model-b": {"variants": {"medium": {"reasoningEffort": "medium"}}}});
+    let settings = json!({"provider": {"studio": provider(&first), "bench": bench}});
+    let saved_settings = settings.to_string();
     let mut factory = Factory::launch_on("studio/model-a".into(), None, Some(settings));
     let cas_root = factory.cas_root();
     let session = factory.mux.get(LEAD).unwrap().harness_session_id().unwrap();
@@ -346,9 +349,9 @@ fn a_running_supervisor_moves_to_another_loaded_model_and_keeps_its_conversation
     let asked = |server: &ModelServer, marker: &str, earlier: &str| server.asked.lock().unwrap().iter()
         .any(|(_, request)| request.contains(marker) && request.contains(earlier));
     let idle = |factory: &Factory| factory.state(LEAD).unwrap()["liveness"] == "idle";
-    let pick = |factory: &mut Factory, id: &str, model: &str| {
+    let pick = |factory: &mut Factory, id: &str, model: &str, variant: Option<&str>| {
         let expires_at = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64 + 10_000;
-        cas_mux::request_opencode_model(&cas_root, &session, &cas_mux::OpenCodeModelRequest { id: id.into(), model: model.into(), expires_at }).unwrap();
+        cas_mux::request_opencode_model(&cas_root, &session, &cas_mux::OpenCodeModelRequest { id: id.into(), model: model.into(), variant: variant.map(str::to_owned), expires_at }).unwrap();
         let answered = || cas_mux::opencode_model_answer(&cas_root, &session).filter(|answer| answer.id == id);
         factory.wait(LEAD, 20, |_| answered().is_some());
         answered().unwrap()
@@ -357,21 +360,26 @@ fn a_running_supervisor_moves_to_another_loaded_model_and_keeps_its_conversation
     factory.inject(LEAD, "Answer READY to marker-one.");
     factory.wait(LEAD, 60, |factory| asked(&first, "marker-one", "") && idle(factory));
 
-    let switched = pick(&mut factory, "to-b", "bench/org/model-b");
+    let switched = pick(&mut factory, "to-b", "bench/org/model-b", None);
     assert!(switched.switched, "{switched:?}");
     factory.inject(LEAD, "Answer READY to marker-two.");
     factory.wait(LEAD, 60, |factory| asked(&second, "marker-two", "marker-one") && idle(factory));
     assert!(!asked(&first, "marker-two", ""), "the earlier model was asked after the switch");
     assert!(factory.screen(LEAD).contains("model-b"), "{}", factory.screen(LEAD));
 
-    assert!(!pick(&mut factory, "again", "bench/org/model-b").switched, "the current model is no change");
+    assert!(!pick(&mut factory, "again", "bench/org/model-b", None).switched, "the current model is no change");
+
+    let level = pick(&mut factory, "level", "bench/org/model-b", Some("medium"));
+    assert!(level.switched && level.active_variant.as_deref() == Some("medium"), "{level:?}");
 
     // The picker still showed `model-a`; its server has unloaded it since.
     first.loaded.lock().unwrap().clear();
-    let stale = pick(&mut factory, "stale", "studio/model-a");
+    let stale = pick(&mut factory, "stale", "studio/model-a", None);
     assert!(!stale.switched, "{stale:?}");
     factory.inject(LEAD, "Answer READY to marker-three.");
     factory.wait(LEAD, 60, |factory| asked(&second, "marker-three", "marker-one") && idle(factory));
+    assert!(asked(&second, "marker-three", r#""reasoning_effort":"medium""#));
+    assert_eq!(std::fs::read_to_string(factory.root.path().join("project/opencode.json")).unwrap(), saved_settings);
     assert!(!asked(&first, "marker-three", ""));
     assert_eq!(factory.mux.get(LEAD).unwrap().harness_session_id().as_deref(), Some(session.as_str()));
 }

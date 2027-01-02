@@ -5,6 +5,7 @@ import { setCodeFramePreview } from "./code-frame";
 import { collapseToggle } from "./media-window";
 import { registerReplyOpener, replyStage } from "./reply-images";
 import type { StageItem } from "./stage";
+import { viewerFailure, VIEWER_UPDATED } from "./viewer-chunk";
 
 export type ResolveOnMachine = (reference: string, page?: boolean) => Promise<ArtifactViewResult | undefined>;
 
@@ -25,7 +26,10 @@ function openInStage(pre: HTMLPreElement, name: string, item: StageItem): void {
   registerReplyOpener(frame, () => item);
   open.addEventListener("click", () => {
     const { items, index } = replyStage(frame);
-    void import("./stage").then(({ openStage }) => openStage(open, items, index)).catch(() => { open.textContent = "Try Open again"; });
+    void import("./stage").then(({ openStage }) => openStage(open, items, index)).catch(async error => {
+      const reason = await viewerFailure(open.ownerDocument, error);
+      open.textContent = reason === VIEWER_UPDATED ? reason : "Try Open again";
+    });
   });
   actions.prepend(open);
 }

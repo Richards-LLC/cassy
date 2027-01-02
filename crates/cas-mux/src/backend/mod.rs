@@ -101,6 +101,9 @@ pub trait Backend: Sync {
     /// Bytes that cancel the current in-flight turn for this CLI.
     fn turn_cancel_bytes(&self) -> &'static [u8];
 
+    /// Submit a verified operator message while the harness has an active tool.
+    fn submit_during_tool(&self) -> &'static [u8] { b"\r" }
+
     /// Keys that finish the cancel, each sent [`TURN_CANCEL_GAP`] after the last.
     fn turn_cancel_follow_up(&self) -> &'static [&'static [u8]] {
         &[]

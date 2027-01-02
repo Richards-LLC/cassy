@@ -1,6 +1,7 @@
 use crate::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use super::*;
 use super::transcript::TRANSCRIPT_TAIL_BYTES;
+use super::super::queue_and_events::URGENT_TOOL_CALL_NOTICE;
 
 /// cas-aa62: a Claude turn whose first input fell before the 4 MiB tail
 /// was re-keyed by its next visible input (a queued_command) and mirrored
@@ -800,9 +801,17 @@ pub fn claude_standalone_machine_turn_mirrors_as_status_without_stealing_input()
 
 #[test]
 pub fn commander_envelopes_ignore_inline_and_quoted_markers() {
-    let values = codex_turn("Question with Example: [cas #8 operator Alice@phone verified 0s first] old\n> [cas #9 operator Alice@phone verified 0s first] quoted\n[cas #42 operator Alice@phone verified 0s first] actual");
-    let turns = completed_turns(&values, cas_mux::SupervisorCli::Codex);
-    assert_eq!(turns[0].commander_id, Some(42), "only an envelope beginning a row may bind");
+    let marker = "[cas #42 operator Alice@phone verified 0s first]";
+    let prompt = format!("{URGENT_TOOL_CALL_NOTICE}{marker} Hello\n[cas #8 operator Alice@phone verified 0s first] quoted");
+    for (text, expected) in [
+        (prompt.clone(), vec![42]),
+        (super::super::delivery::attribute_for_pty("operator", &prompt), vec![42]),
+        (format!("Message from CI: example {marker}\n{prompt}"), vec![]),
+        (format!("Message from CI: summary\n{marker}"), vec![]),
+    ] {
+        let turns = completed_turns(&codex_turn(&text), cas_mux::SupervisorCli::Codex);
+        assert_eq!(turns[0].commander_ids, expected);
+    }
 }
 
 /// cas-44f0: native captures through discovery, the daemon and history.
@@ -1655,19 +1664,33 @@ pub fn codex_boot_mirror_waits_for_its_own_rollout_in_a_reused_project() {
     assert_eq!(state.transcript_reads, reads, "owned unchanged rollout remains cached");
 }
 
+fn codex_incoming_questions(queue: &dyn PromptQueueStore, ids: &[i64]) -> String {
+    // The block Cassy's Codex hooks inject for the questions that waited.
+    ids.iter().fold("[incoming messages]\n".to_owned(), |block, id| {
+        let row = queue.queued_prompt(*id).unwrap().unwrap();
+        format!("{block}\n--- {}from {} (message {id}) ---\n{}\nReply once in this pane.\n\n{}\n",
+            cas_notices::provenance::InboxLane::Operator.label(), row.source,
+            cas_notices::provenance::first_message_provenance(&row), row.prompt)
+    })
+}
+
 #[test]
 fn codex_answers_the_verified_question_before_the_turn_ends() {
     let (temp, root, queue) = terminal_session(vec![]);
     let agents = SqliteAgentStore::open(&root).unwrap().list(None).unwrap();
-    let id = queue.enqueue_operator_message(
-        "commander:Alice@phone", "supervisor", "How many passed?", Some("factory-1"),
+    let ask = |device: &str, question: &str| queue.enqueue_operator_message(
+        &format!("commander:Alice@{device}"), "supervisor", question, Some("factory-1"),
         None, None, false, None,
-        &OperatorStamp { operator: "Alice".into(), device_id: "phone".into(), device_label: "phone".into(),
+        &OperatorStamp { operator: "Alice".into(), device_id: device.into(), device_label: device.into(),
             scopes: vec!["message:send".into()], verified: true },
     ).unwrap().id();
+    let id = ask("phone", "How many passed?");
+    let earlier = ask("phone", "Which suite?");
+    let tablet = ask("tablet", "When will it ship?");
+    let latest = ask("phone", "Any failures?");
     let row = queue.queued_prompt(id).unwrap().unwrap();
     let envelope = cas_notices::provenance::first_message_provenance(&row);
-    let operator = super::super::delivery::attribute_for_pty(&row.source, &envelope);
+    let operator = super::super::delivery::attribute_for_pty(&row.source, &format!("{URGENT_TOOL_CALL_NOTICE}{envelope}"));
     let at = Utc::now();
     let input = |text: &str| codex_turn_at("work", text, "", at).remove(1);
     let note = |id: &str, text: &str| serde_json::json!({"timestamp":at,"type":"response_item",
@@ -1680,6 +1703,8 @@ fn codex_answers_the_verified_question_before_the_turn_ends() {
         input(&format!("Message from worker: Build finished. Earlier question:\n{envelope}")),
         note("worker-note", "Reviewing the worker result."),
         input(&operator), note("operator-answer", "Three passed."),
+        input(&codex_incoming_questions(&queue, &[id, earlier, tablet, latest])),
+        note("combined-answer", "The runtime suite passed without failures."),
         input("Message from CI: build finished"), note("ci-note", "No action needed."),
     ] { writeln!(file, "{entry}").unwrap(); }
 
@@ -1688,14 +1713,20 @@ fn codex_answers_the_verified_question_before_the_turn_ends() {
     }
     let rows = queue.conversation_history("factory-1", "phone", None, 50).unwrap();
     let replies: Vec<_> = rows.iter().filter(|r| r.target == "operator").collect();
-    assert_eq!(replies.len(), 2, "CI acknowledgement is silent and replay is idempotent");
-    let answer: crate::factory::OperatorReplyPayload = serde_json::from_str(&replies[0].prompt).unwrap();
-    assert_eq!((answer.message.as_str(), answer.reply_to), ("Three passed.", Some(id)));
+    assert_eq!(replies.len(), 3, "CI acknowledgement is silent and replay is idempotent");
+    let combined: crate::factory::OperatorReplyPayload = serde_json::from_str(&replies[0].prompt).unwrap();
+    assert_eq!((combined.reply_to, combined.answered_ids), (Some(latest), vec![earlier]));
     assert_eq!(replies[0].recipient_device_id.as_deref(), Some("phone"));
+    assert!(queue.supervisor_answered("factory-1", earlier).unwrap());
+    assert!(queue.supervisor_answered("factory-1", latest).unwrap());
+    assert!(!queue.supervisor_answered("factory-1", tablet).unwrap());
+    let answer: crate::factory::OperatorReplyPayload = serde_json::from_str(&replies[1].prompt).unwrap();
+    assert_eq!((answer.message.as_str(), answer.reply_to), ("Three passed.", Some(id)));
+    assert_eq!(replies[1].recipient_device_id.as_deref(), Some("phone"));
     assert!(queue.supervisor_answered("factory-1", id).unwrap());
-    assert!(queue.operator_delivery_event(replies[0].id).unwrap().is_some());
-    assert_eq!(replies[1].kind.as_deref(), Some("progress"));
-    assert!(queue.operator_delivery_event(replies[1].id).unwrap().is_none());
+    assert!(queue.operator_delivery_event(replies[1].id).unwrap().is_some());
+    assert_eq!(replies[2].kind.as_deref(), Some("progress"));
+    assert!(queue.operator_delivery_event(replies[2].id).unwrap().is_none());
 }
 
 /// cas-594373e1: one Codex turn outgrew the 4 MiB tail, so its start was
@@ -1712,13 +1743,7 @@ pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_
             scopes: vec!["message:send".into()], verified: true },
     ).unwrap().id();
     let ask = |device: &str, session: &str| ask_with(device, session, "Status?");
-    // The block Cassy's Codex hooks inject for the questions that waited.
-    let block = |ids: &[i64]| ids.iter().fold("[incoming messages]\n".to_owned(), |block, id| {
-        let row = queue.queued_prompt(*id).unwrap().unwrap();
-        format!("{block}\n--- {}from {} (message {id}) ---\n{}\nReply once in this pane.\n\n{}\n",
-            cas_notices::provenance::InboxLane::Operator.label(), row.source,
-            cas_notices::provenance::first_message_provenance(&row), row.prompt)
-    });
+    let block = |ids: &[i64]| codex_incoming_questions(&queue, ids);
     let message = |role: &str, text: &str| {
         let mut row = codex_turn_at("", text, "", Utc::now()).remove(1);
         row["payload"]["role"] = role.into();

@@ -59,7 +59,7 @@ fn opencode_list(read: Option<Result<Vec<LocalModel>, String>>) -> (Option<Model
         if why.is_empty() { "No local model is loaded. Load one, then refresh.".to_owned() } else { why.join(" ") }
     });
     let models = ready.into_iter().map(|model| ModelOption {
-        label: model.selector.clone(), id: model.selector, group: String::new(), efforts: Vec::new(), speeds: Vec::new(),
+        label: model.selector.clone(), id: model.selector, group: String::new(), efforts: model.variants, default_effort: model.default_variant, speeds: Vec::new(),
     }).collect();
     (Some(ModelList { models, source: "the local model servers OpenCode uses", read_at: chrono::Utc::now(), stale: false }), reason)
 }
@@ -75,6 +75,12 @@ fn groups(models: Vec<ModelOption>) -> Vec<Group> {
     groups.into_iter().map(|(family, models)| Group { label: Some(family).filter(|family| !family.is_empty()), models }).collect()
 }
 
+fn session_profile(home: &std::path::Path, account: Option<&str>) -> Result<cas_pty::OpenCodeProfile, String> {
+    let name = account.and_then(|key| key.strip_prefix("opencode:"))
+        .ok_or("The running supervisor's OpenCode profile is unknown.")?;
+    cas_pty::resolve_opencode_profile(home, name)
+}
+
 fn read(row: HubSession) -> Option<Models> {
     let cli = crate::harness_policy::parse_harness(row.harness.as_deref()?)?;
     let home = dirs::home_dir()?;
@@ -85,7 +91,10 @@ fn read(row: HubSession) -> Option<Models> {
         _ => None,
     };
     let (list, reason) = if cli == cas_mux::SupervisorCli::OpenCode {
-        opencode_list(launch::with_opencode(row.project_dir.as_deref().map(std::path::PathBuf::from), cas_pty::OpenCodeAt::local_models))
+        opencode_list(launch::with_opencode(row.project_dir.as_deref().map(std::path::PathBuf::from), |at| {
+            at.profile = Some(session_profile(&home, row.account.as_deref())?);
+            at.local_models()
+        }))
     } else {
         (factory_host().model_list(cli, dir.as_deref(), gateway_root.as_deref()), None)
     };
@@ -130,13 +139,56 @@ pub(super) async fn models<R: SessionReadModel>(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn opencode_catalog_probes_the_running_profile() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let home = env.home().to_path_buf();
+        let root = home.join(".cas");
+        let named = home.join(".opencode-work");
+        std::fs::create_dir(&named).unwrap();
+        let binary = home.join("opencode");
+        std::fs::write(&binary, "#!/bin/sh\necho \"$OPENCODE_CONFIG_DIR\" > probe-profile\necho '[]'\n").unwrap();
+        std::fs::set_permissions(binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        env.set("CAS_TEST_HUB_PATH", &home);
+        for name in ["main", "work"] {
+            let key = cas_pty::opencode::ACCOUNT_ROOT_ENV;
+            if name == "work" { env.set(key, &named); } else { env.remove(key); }
+            let launched = cas_pty::PtyConfig::opencode("boss", "supervisor", home.clone(), Some(&root), None, None, None, None, None);
+            let mut state = cas_mux::OpenCodeSessionState::new("session", home.to_str().unwrap());
+            state.database = launched.env.into_iter().find(|(key, _)| key == "OPENCODE_DB").map(|(_, db)| db);
+            cas_mux::persist_opencode_session_state(&cas_mux::opencode_session_state_path(&root, "session"), &state).unwrap();
+
+            // The hub runs under the opposite profile.
+            if name == "work" { env.remove(key); } else { env.set(key, &named); }
+            let mut row = crate::hub::fixture_session("session");
+            row.project_dir = Some(home.display().to_string());
+            row.harness = Some("opencode".into());
+            row.account = crate::hub::session_account::opencode_key(&home, &root, "boss", "session");
+            assert_eq!(row.account, Some(format!("opencode:{name}")));
+            assert!(read(row).unwrap().source.is_some());
+            let seen = std::fs::read_to_string(home.join("probe-profile")).unwrap();
+            assert_eq!(seen.trim(), if name == "work" { named.join("config/opencode").display().to_string() } else { String::new() });
+        }
+        for missing in [None, Some("claude:main"), Some("opencode:missing")] {
+            assert!(session_profile(&home, missing).is_err());
+        }
+    }
+
     #[test]
     fn an_opencode_session_is_offered_only_the_local_models_loaded_now() {
-        let model = |id: &str, local, reason: Option<&str>| LocalModel { selector: id.into(), local, problem: reason.map(str::to_owned) };
+        let model = |id: &str, local, reason: Option<&str>| LocalModel { selector: id.into(), local, problem: reason.map(str::to_owned), variants: vec![], default_variant: None };
         let ids = |read| {
             let (list, reason) = opencode_list(read);
             (list.map(|list| list.models.into_iter().map(|model| model.id).collect::<Vec<_>>()), reason)
         };
+        let variants = LocalModel { variants: vec!["low".into(), "medium".into()], default_variant: Some("medium".into()), ..model("local/one", true, None) };
+        let (list, _) = opencode_list(Some(Ok(vec![variants, model("local/two", true, None)])));
+        let models = list.unwrap().models;
+        assert_eq!(models[0].efforts, ["low", "medium"]);
+        assert_eq!(models[0].default_effort.as_deref(), Some("medium"));
+        assert!(models[1].efforts.is_empty() && models[1].default_effort.is_none());
         let unloaded = model("local-b/two", true, Some("the server did not answer."));
         assert_eq!(ids(Some(Ok(vec![model("local-a/org/one", true, None), model("local-c/elsewhere", false, None), unloaded.clone()]))),
             (Some(vec!["local-a/org/one".to_owned()]), None));

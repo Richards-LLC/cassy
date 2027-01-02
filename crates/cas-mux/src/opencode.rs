@@ -418,6 +418,8 @@ pub struct OpenCodeModelRequest {
     pub id: String,
     /// `provider/model`; the model's own name may hold more slashes.
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
     /// Unix milliseconds after which the plugin refuses it.
     pub expires_at: u64,
 }
@@ -432,6 +434,8 @@ pub struct OpenCodeModelAnswer {
     /// The model the plugin holds this session to, once a pick has moved it.
     #[serde(default)]
     pub active: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_variant: Option<String>,
 }
 
 pub fn opencode_model_request_path(cas_root: &Path, cas_session_id: &str) -> PathBuf {

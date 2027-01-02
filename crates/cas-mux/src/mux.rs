@@ -1455,6 +1455,18 @@ impl Mux {
         prompt: &str,
         now: std::time::Instant,
     ) -> Result<InjectStart> {
+        self.begin_inject_with_tool_check_at(pane_id, prompt, now, None)
+    }
+
+    /// A verified operator message may use the backend's send-now chord.
+    /// The supplied check runs at submit time, after paste and provenance settle.
+    pub fn begin_inject_with_tool_check_at(
+        &mut self,
+        pane_id: &str,
+        prompt: &str,
+        now: std::time::Instant,
+        operator_tool_check: Option<Box<dyn FnOnce() -> bool + Send>>,
+    ) -> Result<InjectStart> {
         let pane = self
             .panes
             .get(pane_id)
@@ -1462,7 +1474,13 @@ impl Mux {
         if pane.is_composer_dirty() || self.pane_inject_busy(pane_id) {
             return Ok(InjectStart::Deferred);
         }
-        let receipt = pane.inject_prompt_tracked(prompt)?;
+        let receipt = if pane.transport_kind() == crate::transport::TransportKind::Pty
+            && pane.kind() == &PaneKind::Supervisor && pane.harness() == SupervisorCli::Claude
+        {
+            pane.inject_prompt_with_tool_check(prompt, operator_tool_check)?
+        } else {
+            pane.inject_prompt_tracked(prompt)?
+        };
         self.held_input_lock().entry(pane_id.to_string()).or_default();
         self.next_inject_ticket += 1;
         let ticket = InjectTicket(self.next_inject_ticket);

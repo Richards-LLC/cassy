@@ -3,7 +3,7 @@ use crate::tools::service::imports::*;
 use cas_notices::ci_run::parse_ci_completed;
 use cas_notices::reminders::{
     EXTERNAL_BRANCH_CONTAINED_EVENT, EXTERNAL_CI_COMPLETED_EVENT, EXTERNAL_TAG_EXISTS_EVENT,
-    external_filter_string,
+    PROCESS_EXIT_EVENT, WatchedProcess, external_filter_string,
 };
 use cas_runtime::git_evidence::normalize_external_target_branch;
 
@@ -518,6 +518,7 @@ impl CasService {
                 "epic_started",
                 "epic_completed",
                 "epic_split_decided",
+                PROCESS_EXIT_EVENT,
                 EXTERNAL_BRANCH_CONTAINED_EVENT,
                 EXTERNAL_TAG_EXISTS_EVENT,
                 EXTERNAL_CI_COMPLETED_EVENT,
@@ -560,6 +561,15 @@ impl CasService {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, error));
             }
             let mut filter = filter;
+            if event_type == PROCESS_EXIT_EVENT {
+                if session_id.is_none() || cross_session {
+                    return Err(Self::error(ErrorCode::INVALID_PARAMS,
+                        "process_exit watches a local PID in the current factory session; cross_session must be false"));
+                }
+                let process = WatchedProcess::from_filter(filter.as_ref())
+                    .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
+                filter = Some(serde_json::json!(process));
+            }
             if event_type == "epic_split_decided"
                 && filter.as_ref().and_then(|value| value.get("split_id"))
                     .and_then(serde_json::Value::as_str).is_none_or(|id| id.trim().is_empty())

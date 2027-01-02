@@ -219,6 +219,17 @@ fn read(source: &str, usage: UsageReading) -> SessionUsage {
     SessionUsage { source: source.into(), read_at: usage.observed_at, windows: usage.windows, reason: usage.note }
 }
 
+/// The plugin records the exact agent database, including the launch profile's subfolder.
+pub(super) fn opencode_key(home: &Path, root: &Path, supervisor: &str, session: &str) -> Option<String> {
+    let observation = cas_observe::opencode_liveness::observe(root, session, Utc::now().timestamp_millis() as u64, false)?;
+    let database = Path::new(observation.state.database.as_deref()?);
+    let folder = database.strip_prefix(root.join(cas_pty::opencode::AGENTS_DIRECTORY).join(supervisor)).ok()?;
+    if folder.file_name()? != "opencode.db" { return None; }
+    let name = folder.parent()?.to_str()?;
+    let profile = cas_pty::OpenCodeProfile::from_agent_subfolder(home, name)?;
+    Some(format!("opencode:{}", profile.name))
+}
+
 /// OpenCode has no account windows: its reading is the share of context the supervisor's last model
 /// call used, as Cassy's plugin recorded it in `root`.
 pub(super) fn opencode(root: &Path, session: &str) -> SessionUsage {

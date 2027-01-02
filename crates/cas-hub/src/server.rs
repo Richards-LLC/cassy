@@ -56,6 +56,7 @@ mod launch_timing;
 #[path = "theme_routes.rs"]
 mod theme_routes;
 mod artifact_views;
+mod chunk_cache;
 mod broadcast;
 mod device_auth;
 mod launch;
@@ -169,6 +170,9 @@ impl<R: SessionReadModel> HubState<R> {
     }
 
     pub fn with_auth(mut self, auth: AuthStore) -> Self {
+        if let Err(error) = chunk_cache::refresh(auth.root(), COMMANDER_CHUNKS) {
+            tracing::warn!(%error, "could not refresh Commander chunk cache");
+        }
         self.usage = Some(super::usage::UsageStore::new(auth.root()));
         self.auth = Some(auth);
         self
@@ -226,7 +230,7 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
         .route("/commander/app.css", get(commander_stylesheet))
         .route("/commander/favicon.svg", get(commander_favicon))
         .merge(commander_brand_routes())
-        .route("/commander/{*asset}", get(commander_chunk).options(preflight::<R>))
+        .route("/commander/{*asset}", get(commander_chunk::<R>).options(preflight::<R>))
         .route("/v1/health", get(health::<R>).options(preflight::<R>))
         .route("/v1/auth/pairing/protocol", post(installation_protocol::<R>).options(preflight::<R>))
         .route(
@@ -467,9 +471,9 @@ pub fn commander_capture_asset(name: &str) -> Option<(&'static [u8], &'static st
         .map(|&(_, bytes, content_type)| (bytes, content_type))
 }
 
-async fn commander_chunk(OriginalUri(uri): OriginalUri) -> Response {
+async fn commander_chunk<R: SessionReadModel>(State(state): State<HubState<R>>, OriginalUri(uri): OriginalUri) -> Response {
     // Use the original, encoded path: Path<String> would decode forbidden `%`
-    // sequences before validation. Never consult the filesystem at runtime.
+    // sequences before validation.
     let Some(name) = uri.path().strip_prefix("/commander/") else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -484,10 +488,19 @@ async fn commander_chunk(OriginalUri(uri): OriginalUri) -> Response {
     let Some(mime) = super::chunk_assets::content_type(name) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some((_, bytes)) = COMMANDER_CHUNKS.iter().find(|(asset, _)| *asset == name) else {
+    let body = if let Some(&(_, bytes)) = COMMANDER_CHUNKS.iter().find(|(asset, _)| *asset == name) {
+        Body::from(bytes)
+    } else if let Some(auth) = state.auth {
+        let name = name.to_owned();
+        match tokio::task::spawn_blocking(move || chunk_cache::read(auth.root(), &name)).await {
+            Ok(Some(bytes)) => Body::from(bytes),
+            _ => return StatusCode::NOT_FOUND.into_response(),
+        }
+    } else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mut response = commander_asset(bytes, mime);
+    let mut response = Response::new(body);
+    response.headers_mut().insert("content-type", HeaderValue::from_static(mime));
     response.headers_mut().insert(
         "cache-control",
         HeaderValue::from_static("public, max-age=31536000, immutable"),

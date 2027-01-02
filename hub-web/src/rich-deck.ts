@@ -2,6 +2,7 @@ import { LIVE_PAGE } from "./attachment-sheet";
 import { fileReference, imageReference } from "./reply-images";
 import type { ResolveOnMachine } from "./rich-code";
 import type { StageItem } from "./stage";
+import { viewerFailure, VIEWER_UPDATED } from "./viewer-chunk";
 
 const MAX_SOURCE = 65_536, MAX_ITEMS = 24, MAX_TITLE = 160, MAX_CAPTION = 500;
 const MIME: Record<string, string> = {
@@ -56,7 +57,12 @@ export function deckCard(document: Document, source: string, name: string, resol
   if (!Array.isArray(entries) || !entries.length || entries.length > MAX_ITEMS) throw new Error("A deck is an array of 1–24 items");
   const items = entries.map(entry => deckItem(entry, resolve));
   const card = document.createElement("figure"); card.className = "rich-deck"; card.dataset.testid = "rich-deck";
-  const play = (opener: HTMLElement, at: number) => void import("./stage").then(({ openStage }) => openStage(opener, items, at, { deck: true })).catch(() => { start.textContent = "Try Play again"; });
+  const play = (opener: HTMLElement, at: number) => void import("./stage")
+    .then(({ openStage }) => openStage(opener, items, at, { deck: true }))
+    .catch(async error => {
+      const reason = await viewerFailure(document, error);
+      start.textContent = reason === VIEWER_UPDATED ? reason : "Try Play again";
+    });
   const head = document.createElement("figcaption"); head.className = "deck-head";
   const title = document.createElement("strong"); title.textContent = name;
   const count = document.createElement("span"); count.className = "deck-count"; count.textContent = `${items.length} ${items.length === 1 ? "item" : "items"}`;

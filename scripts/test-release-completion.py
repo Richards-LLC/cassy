@@ -96,7 +96,10 @@ elif sys.argv[1:3] == ['release', 'download']:
 else:
     raise SystemExit(65)
 ''')
-        self.env = dict(os.environ, CAS_RELEASE_TRAIN_GH=str(self.gh), CAS_RELEASE_TRAIN_CAS=str(self.binary))
+        # The gate reads the local signing identity under HOME; never use the operator's.
+        self.home = root / "home"
+        self.home.mkdir()
+        self.env = dict(os.environ, HOME=str(self.home), CAS_RELEASE_TRAIN_GH=str(self.gh), CAS_RELEASE_TRAIN_CAS=str(self.binary))
         self.save()
 
     def git(self, *args):
@@ -130,13 +133,60 @@ else:
 
     def publish_build(self, build):
         """Publish and install a binary that reports `build`."""
-        data = self.binary.read_bytes().replace(self.landed[:7].encode(), build.encode())
+        self.publish(self.binary.read_bytes().replace(self.landed[:7].encode(), build.encode()))
+
+    def publish(self, data):
         self.binary.write_bytes(data)
         self.write_archive(data)
         sha = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         self.publication[f"{self.prefix}_SHA256"] = sha
         self.live["assets"][0]["digest"] = "sha256:" + sha
         self.save()
+
+    def signing_identity(self, home, cleanup):
+        """A disposable identity made the way update/macos_signing.rs makes the real one."""
+        state = home / ".cas/macos-signing"
+        state.mkdir(parents=True)
+        keychain = state / "cassy.keychain-db"
+        (state / "cert.cnf").write_text(
+            "[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=Cassy Local Code Signing\n"
+            "[ext]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\n"
+            "extendedKeyUsage=critical,codeSigning\n")
+        openssl, security = "/usr/bin/openssl", "/usr/bin/security"
+        run(openssl, "req", "-batch", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-keyout", "key.pem",
+            "-out", "cert.pem", "-days", "2", "-config", "cert.cnf", cwd=state)
+        run(openssl, "pkcs12", "-export", "-inkey", "key.pem", "-in", "cert.pem", "-out", "identity.p12",
+            "-passout", "pass:fixture", cwd=state)
+        created = subprocess.run([security, "create-keychain", "-p", "fixture", str(keychain)],
+                                 capture_output=True, text=True)
+        if created.returncode:
+            raise unittest.SkipTest("this session cannot create a disposable keychain: " + created.stderr.strip())
+        # Deleting it also takes it out of the user's keychain search list.
+        cleanup(run, security, "delete-keychain", str(keychain))
+        run(security, "unlock-keychain", "-p", "fixture", str(keychain))
+        run(security, "import", "identity.p12", "-k", str(keychain), "-P", "fixture", "-T", "/usr/bin/codesign",
+            cwd=state)
+        run(security, "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", "fixture",
+            str(keychain))
+        fingerprint = run(openssl, "x509", "-in", "cert.pem", "-noout", "-fingerprint", "-sha1", cwd=state)
+        return keychain, fingerprint.split("=")[1].replace(":", "")
+
+    def sign(self, data, identity):
+        """The bytes the updater installs after re-signing `data`."""
+        keychain, certificate = identity
+        staged = self.root / "staged"
+        staged.write_bytes(data)
+        run("/usr/bin/codesign", "--force", "--sign", certificate, "--identifier", "dev.cassy.cas",
+            "--timestamp=none", "--keychain", str(keychain), "--requirements",
+            f'=designated => identifier "dev.cassy.cas" and certificate leaf = H"{certificate}"', str(staged))
+        return staged.read_bytes()
+
+    def compile(self, extra=""):
+        source = self.root / "cas.c"
+        source.write_text(f'#include <stdio.h>\nint main(void) {{ puts("cas 1.0.1 ({self.landed[:7]} 2099-01-01)");'
+                          f' {extra} return 0; }}\n')
+        run("/usr/bin/cc", "-o", str(self.root / "compiled"), str(source))
+        return (self.root / "compiled").read_bytes()
 
     def gate(self):
         return subprocess.run([sys.executable, str(ROOT / "release-completion.py"), "1.0.1",
@@ -360,6 +410,37 @@ echo "cas 1.0.1 ({self.f.landed[:7]} 2099-01-01)"
     def test_host_binary_replaced_after_convergence_fails(self):
         self.f.binary.write_text("#!/bin/sh\necho old-host\n")
         self.assert_blocked()
+
+    @unittest.skipUnless(platform.system() == "Darwin", "the updater re-signs only on macOS")
+    def test_only_the_updaters_own_resigning_may_change_the_host_binary(self):
+        # v5.50.0 on Prowl: the updater re-signed the host and the gate refused it.
+        f = self.f
+        published = f.compile()
+        f.publish(published)
+        expected = f.signing_identity(f.home, self.addCleanup)
+        signed = f.sign(published, expected)
+        self.assertNotEqual(signed, published)
+
+        f.binary.write_bytes(signed)
+        result = f.gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = json.loads((f.receipts / "delivery-completion.json").read_text())
+        self.assertEqual(evidence["host_signing_certificate_sha1"], expected[1])
+        self.assertEqual(evidence["binary_sha256"], hashlib.sha256(published).hexdigest())
+        self.assertEqual(evidence["host_binary_sha256"], hashlib.sha256(signed).hexdigest())
+
+        unsigned = "lacks the expected local signature"
+        tampered = signed.replace(b"2099-01-01", b"2098-01-01")
+        self.assertNotEqual(tampered, signed)
+        for name, host, reason in (
+                ("other code, expected signature", f.sign(f.compile('puts("extra");'), expected), "different code"),
+                ("same-named other certificate",
+                 f.sign(published, f.signing_identity(f.root / "other-home", self.addCleanup)), unsigned),
+                ("bytes changed after signing", tampered, unsigned),
+                ("bytes appended after signing", signed + b"x", unsigned)):
+            with self.subTest(name):
+                f.binary.write_bytes(host)
+                self.assert_blocked(reason)
 
     def test_archive_bytes_must_match_published_digest(self):
         self.f.archive.write_bytes(b"wrong downloaded bytes")

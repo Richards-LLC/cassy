@@ -55,6 +55,49 @@ RUN_FIELDS = ("databaseId", "url", "workflowName", "event", "headBranch", "headS
               "status", "conclusion")
 
 
+CODESIGN = "/usr/bin/codesign"
+
+
+def code_digest(binary):
+    """The CodeDirectory digest of this copy once it has a uniform ad hoc signature.
+
+    It covers the Mach-O header, every load command and all code and data, so
+    only the signature that was replaced can differ between equal digests.
+    """
+    command([CODESIGN, "--force", "--sign", "-", "--identifier", "cas-completion-check",
+             "--timestamp=none", str(binary)])
+    shown = subprocess.run([CODESIGN, "-dvvvv", str(binary)], capture_output=True, text=True, timeout=120)
+    found = re.findall(r"^CandidateCDHashFull sha256=([0-9a-f]{64})$", shown.stderr, re.MULTILINE)
+    require(shown.returncode == 0 and len(found) == 1, "could not read the code digest of a signed copy")
+    return found[0]
+
+
+def verify_local_signature(host_bytes, published_bytes, scratch):
+    """Accept only the re-signing done by cas-cli/src/cli/update/macos_signing.rs.
+
+    Works on copies and only lists the local keychain. Returns the certificate hash.
+    """
+    keychain = Path.home() / ".cas/macos-signing/cassy.keychain-db"
+    require(keychain.is_file(),
+            "updated host binary differs from the published binary and no local signing identity exists")
+    listing = command(["/usr/bin/security", "find-identity", "-p", "codesigning", str(keychain)])
+    hashes = set(re.findall(r'^\s*\d+\) ([0-9A-F]{40}) "Cassy Local Code Signing"', listing, re.MULTILINE))
+    require(len(hashes) == 1, "expected exactly one local code-signing identity")
+    certificate = hashes.pop()
+    host, published = scratch / "host-copy", scratch / "published-copy"
+    host.write_bytes(host_bytes)
+    published.write_bytes(published_bytes)
+    checked = subprocess.run(
+        [CODESIGN, "--verify", "--strict", "-R",
+         f'=identifier "dev.cassy.cas" and certificate leaf = H"{certificate}"', str(host)],
+        capture_output=True, text=True, timeout=120)
+    require(checked.returncode == 0,
+            "updated host binary differs from the published binary and lacks the expected local signature")
+    require(code_digest(host) == code_digest(published),
+            "updated host binary has different code from the clean installed published binary")
+    return certificate
+
+
 def verify(version, run, worktree, evidence):
     require(re.fullmatch(r"\d+\.\d+\.\d+", version), "expected a stable X.Y.Z version")
     tag = f"v{version}"
@@ -158,8 +201,13 @@ def verify(version, run, worktree, evidence):
                 "clean installed binary version/build differs from the landed clean tree")
         host_command = os.environ.get("CAS_RELEASE_TRAIN_CAS", "cas")
         host_path = shutil.which(host_command)
-        require(host_path and digest(Path(host_path).read_bytes()) == digest(binary_bytes),
-                "updated host binary differs from the clean installed published binary")
+        require(host_path, "updated host binary is missing")
+        host_bytes = Path(host_path).read_bytes()
+        host_certificate = None
+        if host_bytes != binary_bytes:
+            require(platform.system() == "Darwin",
+                    "updated host binary differs from the clean installed published binary")
+            host_certificate = verify_local_signature(host_bytes, binary_bytes, root)
     # Asset download can outlast another merge. Do not complete from the main
     # snapshot taken before the isolated install finished.
     git("fetch", "--no-tags", "origin", "main")
@@ -173,7 +221,8 @@ def verify(version, run, worktree, evidence):
                     covered_commits=git("rev-list", f"{previous}..{landed}").splitlines(),
                     published_asset=asset, archive_sha256=expected_digest,
                     binary_sha256=digest(binary_bytes), clean_install_version=output,
-                    host_binary=str(Path(host_path).resolve()),
+                    host_binary=str(Path(host_path).resolve()), host_binary_sha256=digest(host_bytes),
+                    host_signing_certificate_sha1=host_certificate,
                     publication_receipt_sha256=digest((run / "release-published.receipt").read_bytes()),
                     host_receipt_sha256=digest((run / "host-update.json").read_bytes()),
                     announcement_embargo=embargo or None)

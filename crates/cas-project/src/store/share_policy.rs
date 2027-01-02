@@ -28,7 +28,8 @@
 //! under-pushing would leave stale team rows forever. Trade over-push for
 //! correctness.
 
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use cas_types::{Entry, EntryType, Rule, Scope, ShareScope, Skill, Task};
 
@@ -45,6 +46,32 @@ use crate::cloud::CloudConfig;
 /// findable spot. All four syncing store wrappers go through here.
 pub fn resolve_team_id(cloud_config: &CloudConfig) -> Option<Arc<str>> {
     cloud_config.active_team_id().map(Arc::from)
+}
+
+/// A project's cloud config as it is on disk now. `cas serve` and the factory
+/// daemon keep one store for their lifetime, while `cas config set` and
+/// `cas cloud team` change the sync route from another process (GH #3000).
+#[derive(Clone)]
+pub(super) struct LiveCloudConfig {
+    cas_dir: PathBuf,
+    last_read: Arc<Mutex<Arc<CloudConfig>>>,
+}
+
+impl LiveCloudConfig {
+    pub(super) fn new(cas_dir: &Path, opened_with: Arc<CloudConfig>) -> Self {
+        Self { cas_dir: cas_dir.to_path_buf(), last_read: Arc::new(Mutex::new(opened_with)) }
+    }
+
+    /// Reads files, so call it before taking a database write lock. While the
+    /// config cannot be read, the last one that could be stays in force.
+    pub(super) fn current(&self) -> Arc<CloudConfig> {
+        let mut last_read = self.last_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match CloudConfig::load_from_cas_dir(&self.cas_dir) {
+            Ok(config) => *last_read = Arc::new(config),
+            Err(error) => tracing::warn!(%error, "cloud config unreadable; keeping the last sync route"),
+        }
+        Arc::clone(&last_read)
+    }
 }
 
 /// An explicit foreign or migration-unknown origin cannot be published by

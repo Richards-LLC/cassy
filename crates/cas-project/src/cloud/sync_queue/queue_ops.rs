@@ -382,6 +382,52 @@ impl SyncQueue {
         self.enqueue_for_team_project(entity_type, entity_id, operation, payload, team_id, None)
     }
 
+    /// Before a team push, fold each upsert queued without a project into the
+    /// same row queued for `project`. Both reach Cloud under `project`, and one
+    /// batch holding an id twice fails whole (GH #3000). The routed row keeps
+    /// the newer body, the lower retry count and any revision conflict.
+    pub fn fold_unrouted_team_upserts(&self, team_id: &str, project: &str) -> Result<usize, CasError> {
+        let pairs = |conn: &Connection| -> Result<Vec<(i64, i64, String)>, CasError> {
+            let mut stmt = conn.prepare(
+                "SELECT old.id, routed.id, routed.project_id FROM sync_queue old
+                 JOIN sync_queue routed ON routed.entity_type = old.entity_type
+                  AND routed.entity_id = old.entity_id AND routed.team_id = old.team_id
+                  AND routed.operation = 'upsert' AND routed.project_id IS NOT NULL
+                 WHERE old.team_id = ?1 AND old.operation = 'upsert' AND old.project_id IS NULL",
+            )?;
+            let rows = stmt
+                .query_map([team_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        };
+        let mut conn = self.conn.lock().unwrap();
+        if pairs(&conn)?.is_empty() {
+            return Ok(0);
+        }
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut folded = 0;
+        for (old, routed, routed_project) in pairs(&tx)? {
+            if !crate::cloud::project_ids_match(&routed_project, project) {
+                continue;
+            }
+            tx.execute(
+                "UPDATE sync_queue AS routed SET
+                    payload = CASE WHEN old.created_at > routed.created_at THEN old.payload ELSE routed.payload END,
+                    created_at = MAX(old.created_at, routed.created_at),
+                    retry_count = MIN(old.retry_count, routed.retry_count),
+                    last_outcome = CASE WHEN old.last_reason = 'revision_conflict'
+                        AND routed.last_reason IS NOT 'revision_conflict' THEN old.last_outcome ELSE routed.last_outcome END,
+                    last_reason = CASE WHEN old.last_reason = 'revision_conflict'
+                        THEN old.last_reason ELSE routed.last_reason END
+                 FROM sync_queue AS old WHERE old.id = ?1 AND routed.id = ?2",
+                params![old, routed],
+            )?;
+            folded += tx.execute("DELETE FROM sync_queue WHERE id = ?1", [old])?;
+        }
+        tx.commit()?;
+        Ok(folded)
+    }
+
     /// Enqueue a team operation targeted at a specific project identity.
     ///
     /// Ordinary writes leave `project_id` unset so the pusher's project is

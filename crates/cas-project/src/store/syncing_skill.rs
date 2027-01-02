@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::cloud::sync_queue::QueuedWrite;
 use crate::cloud::{CloudConfig, EntityType, SyncQueue};
 use crate::store::queued_save::{queue_after, queue_step};
-use crate::store::share_policy::{eligible_for_team_skill, resolve_team_id};
+use crate::store::share_policy::{LiveCloudConfig, eligible_for_team_skill, resolve_team_id};
 use crate::store::{Result, SkillStore, SqliteSkillStore};
 use crate::types::{Scope, Skill, SkillStatus};
 use cas_store::SkillVersion;
@@ -24,6 +24,7 @@ pub struct SyncingSkillStore {
     /// personal-only behaviour.
     team_id: Option<Arc<str>>,
     team_only: bool,
+    live_config: Option<LiveCloudConfig>,
 }
 
 impl SyncingSkillStore {
@@ -34,6 +35,7 @@ impl SyncingSkillStore {
             queue,
             team_id: None,
             team_only: false,
+            live_config: None,
         }
     }
 
@@ -43,6 +45,22 @@ impl SyncingSkillStore {
         self.team_id = resolve_team_id(&cloud_config);
         self.team_only = cloud_config.team_only && self.team_id.is_some();
         self
+    }
+
+    /// [`Self::with_cloud_config`], re-read from the project before each write.
+    #[must_use]
+    pub fn with_live_cloud_config(mut self, cloud_config: Arc<CloudConfig>) -> Self {
+        self.live_config = Some(LiveCloudConfig::new(self.queue.cas_dir(), Arc::clone(&cloud_config)));
+        self.with_cloud_config(cloud_config)
+    }
+
+    /// This store on the sync route configured now. Take it once per write, so
+    /// every push of that write uses one route.
+    fn routed(&self) -> Self {
+        match &self.live_config {
+            Some(live) => self.clone().with_cloud_config(live.current()),
+            None => self.clone(),
+        }
     }
 
     fn queued_upsert(&self, skill: &Skill) -> Result<QueuedWrite> {
@@ -64,7 +82,8 @@ impl SyncingSkillStore {
         deletion: Option<QueuedWrite>,
         write: impl Fn(&dyn SkillStore) -> Result<()>,
     ) -> Result<()> {
-        let (this, removed) = (self.clone(), deletion.clone());
+        let (this, removed) = (self.routed(), deletion.clone());
+        let after = this.clone();
         let step = queue_step(&self.queue, EntityType::Skill, move |tx, id| match &removed {
             Some(deletion) => Ok(deletion.clone()),
             None => this.queued_upsert(&Skill { scope, ..SqliteSkillStore::get_on(tx, id)? }),
@@ -75,7 +94,7 @@ impl SyncingSkillStore {
         write(&*self.inner)?;
         queue_after(&self.queue, EntityType::Skill, id, || match deletion {
             Some(deletion) => Ok(deletion),
-            None => self.queued_upsert(&Skill { scope, ..self.inner.get(id)? }),
+            None => after.queued_upsert(&Skill { scope, ..self.inner.get(id)? }),
         });
         Ok(())
     }
@@ -85,9 +104,10 @@ impl SyncingSkillStore {
         let eligible = before.as_ref().is_some_and(eligible_for_team_skill);
         // See `share_policy` module docs: a delete fans out to the team queue
         // whatever the row's eligibility, except in a team-only project.
+        let routed = self.routed();
         let deletion = QueuedWrite::Delete {
-            personal: !(self.team_only && eligible),
-            team: self.team_id.clone().filter(|_| !self.team_only || eligible),
+            personal: !(routed.team_only && eligible),
+            team: routed.team_id.filter(|_| !routed.team_only || eligible),
             team_project: None,
         };
         // Deleting a retired skill writes no row, but still queues the delete.

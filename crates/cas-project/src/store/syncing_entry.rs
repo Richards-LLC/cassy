@@ -15,7 +15,7 @@ use crate::cloud::sync_queue::QueuedWrite;
 use crate::cloud::{CloudConfig, EntityType, SyncQueue};
 use crate::store::queued_save::{queue_after, queue_step};
 use crate::store::share_policy::{
-    eligible_for_team_entry, origin_is_foreign_or_unknown, resolve_team_id,
+    LiveCloudConfig, eligible_for_team_entry, origin_is_foreign_or_unknown, resolve_team_id,
 };
 use crate::store::{Result, SqliteStore, Store};
 use crate::types::{Entry, Scope};
@@ -35,12 +35,11 @@ pub struct SyncingEntryStore {
     /// preserves the historical personal-only behavior — used by tests
     /// and callers that predate the team-memories work.
     ///
-    /// Known tradeoff: CloudConfig is snapshotted at store-open; an
-    /// on-disk `cas cloud team set|clear` in another process only
-    /// takes effect when this store is reconstructed. Documented in
-    /// docs/requests/team-memories-filter-policy.md Decision 1.
+    /// Stores that outlive one command use `with_live_cloud_config`, which
+    /// re-resolves it for each write.
     team_id: Option<Arc<str>>,
     team_only: bool,
+    live_config: Option<LiveCloudConfig>,
 }
 
 impl SyncingEntryStore {
@@ -51,6 +50,7 @@ impl SyncingEntryStore {
             queue,
             team_id: None,
             team_only: false,
+            live_config: None,
         }
     }
 
@@ -63,6 +63,22 @@ impl SyncingEntryStore {
         self.team_id = resolve_team_id(&cloud_config);
         self.team_only = cloud_config.team_only && self.team_id.is_some();
         self
+    }
+
+    /// [`Self::with_cloud_config`], re-read from the project before each write.
+    #[must_use]
+    pub fn with_live_cloud_config(mut self, cloud_config: Arc<CloudConfig>) -> Self {
+        self.live_config = Some(LiveCloudConfig::new(self.queue.cas_dir(), Arc::clone(&cloud_config)));
+        self.with_cloud_config(cloud_config)
+    }
+
+    /// This store on the sync route configured now. Take it once per write, so
+    /// every push of that write uses one route.
+    fn routed(&self) -> Self {
+        match &self.live_config {
+            Some(live) => self.clone().with_cloud_config(live.current()),
+            None => self.clone(),
+        }
     }
 
     /// What saving `entry` queues. A team-only project never runs the personal
@@ -87,7 +103,8 @@ impl SyncingEntryStore {
         deletion: Option<QueuedWrite>,
         write: impl Fn(&dyn Store) -> Result<Option<T>>,
     ) -> Result<Option<T>> {
-        let (this, removed) = (self.clone(), deletion.clone());
+        let (this, removed) = (self.routed(), deletion.clone());
+        let after = this.clone();
         let step = queue_step(&self.queue, EntityType::Entry, move |tx, id| match &removed {
             Some(deletion) => Ok(deletion.clone()),
             None => match SqliteStore::stored_entry(tx, id)? {
@@ -104,7 +121,7 @@ impl SyncingEntryStore {
                 Some(deletion) => Ok(deletion),
                 None => {
                     let saved = self.inner.get(id).or_else(|_| self.inner.get_archived(id))?;
-                    self.queued_upsert(&saved)
+                    after.queued_upsert(&saved)
                 }
             });
         }
@@ -197,9 +214,10 @@ impl Store for SyncingEntryStore {
         let deletion = if before.as_ref().is_some_and(is_user_prompt) || foreign {
             QueuedWrite::LocalOnly
         } else {
+            let routed = self.routed();
             QueuedWrite::Delete {
-                personal: !self.team_only,
-                team: self.team_id.clone().filter(|_| !self.team_only || team_eligible),
+                personal: !routed.team_only,
+                team: routed.team_id.filter(|_| !routed.team_only || team_eligible),
                 team_project: None,
             }
         };

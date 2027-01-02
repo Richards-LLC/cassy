@@ -1715,3 +1715,133 @@ fn recovery_guidance_registration_keeps_recipient_harness_evidence_optional() {
         );
     }
 }
+
+/// GH #3000: `cas serve` opens its stores and syncer once, so a switch to
+/// `cloud.team_only` in another process left it queueing and pushing as before.
+#[tokio::test]
+async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
+    const TEAM: &str = "550e8400-e29b-41d4-a716-446655440000";
+    const PROJECT: &str = "live-switch";
+    let env = TestEnvGuard::temp_home();
+    let server = MockServer::start().await;
+    let pushed: Arc<std::sync::Mutex<Vec<(String, String, String, String)>>> = Arc::default();
+    let log = pushed.clone();
+    Mock::given(method("POST"))
+        .respond_with(move |request: &wiremock::Request| {
+            let route = request.url.path().to_string();
+            if !route.ends_with("/sync/push") {
+                return ResponseTemplate::new(404);
+            }
+            let body = cas_cloud::syncer::task_fixtures::decode_push_body(request);
+            let mut synced = serde_json::Map::new();
+            for kind in ["entries", "tasks", "rules", "skills"] {
+                let Some(rows) = body[kind].as_array().filter(|rows| !rows.is_empty()) else { continue };
+                let ids: std::collections::HashSet<_> = rows.iter().map(|row| row["id"].as_str()).collect();
+                if ids.len() != rows.len() {
+                    return ResponseTemplate::new(500);
+                }
+                for row in rows {
+                    let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
+                    log.lock().unwrap().push((route.clone(), text(&body["project_canonical_id"]), text(&row["id"]), text(&row["title"])));
+                }
+                synced.insert(kind.into(), rows.len().into());
+            }
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "synced": synced }))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "entries": [], "tasks": [], "rules": [], "skills": [], "task_dependencies": [],
+            "events": [], "next_cursor": null, "pulled_at": "2027-01-02T12:00:00Z",
+        })))
+        .mount(&server)
+        .await;
+    let login = CloudConfig {
+        endpoint: server.uri(),
+        token: Some("synthetic-test-token".into()),
+        ..Default::default()
+    };
+    let project = |name: &str| {
+        let root = init_cas_dir(&env.home().join(name)).unwrap();
+        crate::cloud::set_canonical_id_in_config_toml(&root, name).unwrap();
+        login.save_to_cas_dir(&root).unwrap();
+        root
+    };
+    let (root, other_root) = (project(PROJECT), project("unrelated"));
+    let daemon = Arc::new(EmbeddedDaemon::new(EmbeddedDaemonConfig {
+        cas_root: root.clone(),
+        index_code: false,
+        ..Default::default()
+    }));
+    let live = crate::server::CasCore::with_daemon(root.clone(), None, Some(daemon.clone()));
+    let other = crate::server::CasCore::with_daemon(other_root.clone(), None, None);
+    let save = |core: &crate::server::CasCore, id: &str| {
+        core.open_task_store().unwrap().add(&Task::new(id.into(), "saved".into())).unwrap();
+    };
+    let queue = SyncQueue::open(&root).unwrap();
+    // (id, queued for the team) for every row waiting in `queue`.
+    let waiting = |queue: &SyncQueue| {
+        let mut rows: Vec<_> = queue.list_all(100).unwrap().into_iter()
+            .map(|row| (row.entity_id, row.team_id.as_deref() == Some(TEAM))).collect();
+        rows.sort();
+        rows
+    };
+    let row = |id: &str, team: bool| (id.to_string(), team);
+    let sent = || {
+        let mut rows = std::mem::take(&mut *pushed.lock().unwrap());
+        rows.sort();
+        rows
+    };
+
+    save(&live, "cas-before");
+    save(&other, "cas-other-1");
+    daemon.trigger_cloud_sync().await.unwrap();
+    let personal = "/api/sync/push".to_string();
+    assert_eq!(sent(), [(personal, PROJECT.into(), "cas-before".into(), "saved".into())]);
+
+    // Team-only without a team: the write waits here and nothing is sent.
+    let mut config = crate::config::Config::load(&root).unwrap();
+    config.set("cloud.team_only", "true").unwrap();
+    config.save(&root).unwrap();
+    save(&live, "cas-no-team");
+    assert!(daemon.trigger_cloud_sync().await.is_err());
+    assert_eq!(waiting(&queue), [row("cas-no-team", false)]);
+    assert_eq!(sent(), []);
+
+    let mut linked = login.clone();
+    linked.set_team(TEAM, "fixture-team");
+    linked.save_to_cas_dir(&root).unwrap();
+    live.open_task_store().unwrap().append_note("cas-before", "switched").unwrap();
+    save(&live, "cas-after");
+    live.open_store().unwrap().add(&crate::types::Entry::new("mem-after".into(), "m".into())).unwrap();
+    live.open_rule_store().unwrap().add(&crate::types::Rule::new("rule-after".into(), "r".into())).unwrap();
+    live.open_skill_store().unwrap().add(&crate::types::Skill::with_scope("skill-after".into(), "s".into(), crate::types::Scope::Project)).unwrap();
+    save(&other, "cas-other-2");
+    assert_eq!(waiting(&queue), [
+        row("cas-after", true), row("cas-before", true), row("cas-no-team", false),
+        row("mem-after", true), row("rule-after", true), row("skill-after", true),
+    ]);
+    let other_queue = SyncQueue::open(&other_root).unwrap();
+    assert_eq!(waiting(&other_queue), [row("cas-other-1", false), row("cas-other-2", false)]);
+
+    // Rows an older build queued without a project: one older than the routed
+    // row, and one newer whose routed row had used up its retries.
+    for (id, queued_at, retries) in [("cas-after", "2026-01-01T00:00:00+00:00", 0), ("cas-before", "2099-01-01T00:00:00+00:00", 5)] {
+        let mut legacy = serde_json::to_value(live.open_task_store().unwrap().get(id).unwrap()).unwrap();
+        legacy["title"] = "legacy".into();
+        queue.enqueue_for_team(EntityType::Task, id, SyncOperation::Upsert, Some(&legacy.to_string()), TEAM).unwrap();
+        let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        db.execute("UPDATE sync_queue SET retry_count = ?2 WHERE entity_id = ?1 AND project_id IS NOT NULL", rusqlite::params![id, retries]).unwrap();
+        db.execute("UPDATE sync_queue SET created_at = ?2 WHERE entity_id = ?1 AND project_id IS NULL", [id, queued_at]).unwrap();
+    }
+    let result = daemon.trigger_cloud_sync().await.unwrap();
+    assert_eq!(result.errors, Vec::<String>::new());
+    let team = format!("/api/teams/{TEAM}/sync/push");
+    let expected = [
+        ("cas-after", "saved"), ("cas-before", "legacy"), ("cas-no-team", "saved"),
+        ("mem-after", ""), ("rule-after", ""), ("skill-after", ""),
+    ].map(|(id, title)| (team.clone(), PROJECT.to_string(), id.to_string(), title.to_string()));
+    assert_eq!(sent(), expected);
+    assert!(queue.pending_for_team(TEAM, 100, i32::MAX).unwrap().is_empty());
+}

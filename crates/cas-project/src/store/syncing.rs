@@ -15,7 +15,7 @@ use crate::cloud::{CloudConfig, EntityType, SyncQueue};
 use crate::store::foreign_project_guard::ForeignProjectGuard;
 use crate::store::queued_save::{queue_after, queue_step};
 use crate::store::share_policy::{
-    eligible_for_team_rule, origin_is_foreign_or_unknown, resolve_team_id,
+    LiveCloudConfig, eligible_for_team_rule, origin_is_foreign_or_unknown, resolve_team_id,
 };
 use crate::store::{Result, RuleStore, SqliteRuleStore};
 use crate::sync::Syncer;
@@ -34,6 +34,7 @@ pub struct SyncingRuleStore {
     /// builder silently drops it (see `with_cloud_config` doc).
     team_id: Option<Arc<str>>,
     team_only: bool,
+    live_config: Option<LiveCloudConfig>,
     /// Project root for the foreign-project sync guard (cas-caae). The guard
     /// reads the host registry, so it is built on the first rule sync rather
     /// than on every store open.
@@ -50,6 +51,7 @@ impl SyncingRuleStore {
             cloud_queue: None,
             team_id: None,
             team_only: false,
+            live_config: None,
             project_root: None,
             project_guard: OnceLock::new(),
         }
@@ -68,6 +70,7 @@ impl SyncingRuleStore {
             cloud_queue: Some(cloud_queue),
             team_id: None,
             team_only: false,
+            live_config: None,
             project_root: None,
             project_guard: OnceLock::new(),
         }
@@ -88,6 +91,23 @@ impl SyncingRuleStore {
         self.team_id = resolve_team_id(&cloud_config);
         self.team_only = cloud_config.team_only && self.team_id.is_some();
         self
+    }
+
+    /// [`Self::with_cloud_config`], re-read from the project before each write.
+    #[must_use]
+    pub fn with_live_cloud_config(mut self, cloud_config: Arc<CloudConfig>) -> Self {
+        self.live_config = self.cloud_queue.as_ref()
+            .map(|queue| LiveCloudConfig::new(queue.cas_dir(), Arc::clone(&cloud_config)));
+        self.with_cloud_config(cloud_config)
+    }
+
+    /// The team and team-only setting configured now. Take it once per write.
+    fn route(&self) -> (Option<Arc<str>>, bool) {
+        let Some(live) = &self.live_config else { return (self.team_id.clone(), self.team_only) };
+        let config = live.current();
+        let team_id = resolve_team_id(&config);
+        let team_only = config.team_only && team_id.is_some();
+        (team_id, team_only)
     }
 
     /// Enable the foreign-project sync guard for the project at
@@ -283,8 +303,8 @@ impl SyncingRuleStore {
         &self,
         held: HashSet<String>,
     ) -> impl Fn(&Rule) -> Result<QueuedWrite> + Send + Sync + 'static {
-        let (guard, team_id, team_only) =
-            (self.guard().cloned(), self.team_id.clone(), self.team_only);
+        let guard = self.guard().cloned();
+        let (team_id, team_only) = self.route();
         move |rule| {
             if held.contains(&rule.id) {
                 return Ok(QueuedWrite::Unchanged);
@@ -352,12 +372,13 @@ impl SyncingRuleStore {
         });
         // See `share_policy` module docs: a delete fans out to the team queue
         // whatever the row's eligibility, except in a team-only project.
+        let (team_id, team_only) = self.route();
         let deletion = if foreign {
             QueuedWrite::LocalOnly
         } else {
             QueuedWrite::Delete {
-                personal: !(self.team_only && eligible),
-                team: self.team_id.clone().filter(|_| !self.team_only || eligible),
+                personal: !(team_only && eligible),
+                team: team_id.filter(|_| !team_only || eligible),
                 team_project: None,
             }
         };

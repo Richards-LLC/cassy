@@ -18,7 +18,7 @@ use crate::error::CasError;
 use crate::store::mutation_receipt::task_committed;
 use crate::store::queued_save::queue_all_step;
 use crate::store::share_policy::{
-    eligible_for_team_task, origin_is_foreign_or_unknown, resolve_team_id,
+    LiveCloudConfig, eligible_for_team_task, origin_is_foreign_or_unknown, resolve_team_id,
 };
 use crate::store::{Result, SqliteTaskStore, StoreError, TaskStore};
 use crate::types::{Dependency, DependencyType, Scope, Task, TaskStatus};
@@ -133,6 +133,7 @@ pub struct SyncingTaskStore {
     /// personal-only behaviour.
     team_id: Option<Arc<str>>,
     team_only: bool,
+    live_config: Option<LiveCloudConfig>,
 }
 
 /// Canonical task wire body shared by ordinary mutations and pulled-base recovery.
@@ -176,6 +177,7 @@ impl SyncingTaskStore {
             queue,
             team_id: None,
             team_only: false,
+            live_config: None,
         }
     }
 
@@ -186,6 +188,22 @@ impl SyncingTaskStore {
         self.team_id = resolve_team_id(&cloud_config);
         self.team_only = cloud_config.team_only && self.team_id.is_some();
         self
+    }
+
+    /// [`Self::with_cloud_config`], re-read from the project before each write.
+    #[must_use]
+    pub fn with_live_cloud_config(mut self, cloud_config: Arc<CloudConfig>) -> Self {
+        self.live_config = Some(LiveCloudConfig::new(self.queue.cas_dir(), Arc::clone(&cloud_config)));
+        self.with_cloud_config(cloud_config)
+    }
+
+    /// This store on the sync route configured now. Take it once per write, so
+    /// every push of that write uses one route.
+    fn routed(&self) -> Self {
+        match &self.live_config {
+            Some(live) => self.clone().with_cloud_config(live.current()),
+            None => self.clone(),
+        }
     }
 
     fn stage_upsert(
@@ -276,6 +294,7 @@ impl SyncingTaskStore {
                 .or_default()
                 .push(intent);
         }
+        let routed = self.routed();
         let mut blocked_count = 0;
         for (entity_id, mut intents) in by_entity {
             match self.inner.get(&entity_id) {
@@ -287,7 +306,7 @@ impl SyncingTaskStore {
                 Err(error) => return Err(error),
             }
             while let Some(intent) = intents.pop() {
-                match self.fulfill_upsert_after_validation(
+                match routed.fulfill_upsert_after_validation(
                     &intent,
                     TaskSyncFulfillMode::Reconcile,
                     || {},
@@ -377,7 +396,7 @@ impl SyncingTaskStore {
     /// type or of any.
     fn removing_links(&self, to_id: &str, dep_type: Option<DependencyType>) -> Result<Box<dyn TaskStore>> {
         let to_id = to_id.to_string();
-        self.with_pushes(move |this, tx, from_id| {
+        self.routed().with_pushes(move |this, tx, from_id| {
             Ok(SqliteTaskStore::stored_links(tx, from_id)?
                 .iter()
                 .filter(|dep| dep.from_id == from_id && dep.to_id == to_id)
@@ -472,8 +491,9 @@ impl SyncingTaskStore {
     ) -> Result<DateTime<Utc>> {
         let _sync_guard = self.queue.lock_task_sync_mutations(&[&task.id])
             .map_err(queue_error_before_local_commit)?;
+        let routed = self.routed();
         let previous_updated_at = expected.updated_at.to_rfc3339();
-        let intent = self.stage_upsert(task, "update", Some(&previous_updated_at), Some(expected))?;
+        let intent = routed.stage_upsert(task, "update", Some(&previous_updated_at), Some(expected))?;
         let written = match guard {
             Some(guard) => self.inner.update_if_current_guarded_with_mutation_receipt(
                 task, expected, &intent.mutation_id, guard,
@@ -488,7 +508,7 @@ impl SyncingTaskStore {
             }
         };
         task_committed(&task.id);
-        self.fulfill_upsert(&intent)?;
+        routed.fulfill_upsert(&intent)?;
         Ok(persisted_at)
     }
 }
@@ -515,7 +535,8 @@ impl TaskStore for SyncingTaskStore {
             .queue
             .lock_task_sync_mutations(&[&task.id])
             .map_err(queue_error_before_local_commit)?;
-        let intent = self.stage_upsert(task, "add", None, None)?;
+        let routed = self.routed();
+        let intent = routed.stage_upsert(task, "add", None, None)?;
         if let Err(error) = self
             .inner
             .add_with_mutation_receipt(task, &intent.mutation_id)
@@ -524,7 +545,7 @@ impl TaskStore for SyncingTaskStore {
             return Err(error);
         }
         task_committed(&task.id);
-        self.fulfill_upsert(&intent)?;
+        routed.fulfill_upsert(&intent)?;
         Ok(())
     }
 
@@ -539,9 +560,10 @@ impl TaskStore for SyncingTaskStore {
             .queue
             .lock_task_sync_mutations(&[&task.id])
             .map_err(queue_error_before_local_commit)?;
-        let intent = self.stage_upsert(task, "create_atomic", None, None)?;
+        let routed = self.routed();
+        let intent = routed.stage_upsert(task, "create_atomic", None, None)?;
         let scope = task.scope;
-        let created = self
+        let created = routed
             .with_pushes(move |this, tx, id| {
                 // The table does not store a task's scope.
                 let saved = Task { scope, ..SqliteTaskStore::stored_task(tx, id)? };
@@ -558,7 +580,7 @@ impl TaskStore for SyncingTaskStore {
             return Err(error);
         }
         task_committed(&task.id);
-        self.fulfill_upsert(&intent)?;
+        routed.fulfill_upsert(&intent)?;
         Ok(())
     }
 
@@ -579,10 +601,11 @@ impl TaskStore for SyncingTaskStore {
             .queue
             .lock_task_sync_mutations(&[&task.id])
             .map_err(queue_error_before_local_commit)?;
+        let routed = self.routed();
         let previous = self.inner.get(&task.id)?;
         let previous_updated_at = previous.updated_at.to_rfc3339();
         let intent =
-            self.stage_upsert(task, "update", Some(&previous_updated_at), Some(&previous))?;
+            routed.stage_upsert(task, "update", Some(&previous_updated_at), Some(&previous))?;
         let persisted_at = match self
             .inner
             .update_with_mutation_receipt(task, &intent.mutation_id)
@@ -594,7 +617,7 @@ impl TaskStore for SyncingTaskStore {
             }
         };
         task_committed(&task.id);
-        self.fulfill_upsert(&intent)?;
+        routed.fulfill_upsert(&intent)?;
         Ok(persisted_at)
     }
 
@@ -626,14 +649,15 @@ impl TaskStore for SyncingTaskStore {
             .queue
             .lock_task_sync_mutations(&[task_id])
             .map_err(queue_error_before_local_commit)?;
+        let routed = self.routed();
         let current = self.inner.get(task_id)?;
         let updated_at = current.updated_at.to_rfc3339();
-        let intent = self.stage_upsert(&current, "publish", Some(&updated_at), Some(&current))?;
+        let intent = routed.stage_upsert(&current, "publish", Some(&updated_at), Some(&current))?;
         if let Err(error) = self.inner.record_mutation_receipt(task_id, &intent.mutation_id) {
             self.cancel_staged_after_local_failure(&intent);
             return Err(error);
         }
-        self.fulfill_upsert(&intent)?;
+        routed.fulfill_upsert(&intent)?;
         Ok(())
     }
 
@@ -661,9 +685,10 @@ impl TaskStore for SyncingTaskStore {
             .queue
             .lock_task_sync_mutations(&[task_id])
             .map_err(queue_error_before_local_commit)?;
+        let routed = self.routed();
         let previous = self.inner.get(task_id)?;
         let previous_updated_at = previous.updated_at.to_rfc3339();
-        let intent = self.stage_upsert(
+        let intent = routed.stage_upsert(
             &previous,
             "append_note",
             Some(&previous_updated_at),
@@ -681,7 +706,7 @@ impl TaskStore for SyncingTaskStore {
             }
         };
         task_committed(task_id);
-        self.fulfill_upsert(&intent)?;
+        routed.fulfill_upsert(&intent)?;
         Ok(persisted_at)
     }
 
@@ -690,9 +715,10 @@ impl TaskStore for SyncingTaskStore {
             .queue
             .lock_task_sync_mutations(&[task_id])
             .map_err(queue_error_before_local_commit)?;
+        let routed = self.routed();
         let previous = self.inner.get(task_id)?;
         let previous_updated_at = previous.updated_at.to_rfc3339();
-        let intent = self.stage_upsert(
+        let intent = routed.stage_upsert(
             &previous,
             "append_trusted_note",
             Some(&previous_updated_at),
@@ -710,12 +736,12 @@ impl TaskStore for SyncingTaskStore {
             }
         };
         task_committed(task_id);
-        self.fulfill_upsert(&intent)?;
+        routed.fulfill_upsert(&intent)?;
         Ok(persisted_at)
     }
 
     fn delete(&self, id: &str) -> Result<()> {
-        self.with_pushes(|this, tx, id| {
+        self.routed().with_pushes(|this, tx, id| {
             let task = SqliteTaskStore::stored_task(tx, id)?;
             let project = task.origin_project.filter(|project| !project.trim().is_empty());
             // A move away may have left an old-owner tombstone in the queue.
@@ -778,7 +804,7 @@ impl TaskStore for SyncingTaskStore {
     // this wrapper, so they queue nothing.
     fn add_dependency(&self, dep: &Dependency) -> Result<()> {
         let link = dep.clone();
-        self.with_pushes(move |this, tx, from_id| {
+        self.routed().with_pushes(move |this, tx, from_id| {
             let from_task = SqliteTaskStore::stored_task(tx, from_id)?;
             // One link joins two tasks: another type replaces it.
             let replaced = SqliteTaskStore::stored_links(tx, from_id)?.into_iter().find(|old| {

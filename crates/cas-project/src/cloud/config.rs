@@ -1621,6 +1621,14 @@ impl CloudConfig {
         self.endpoint == other.endpoint && self.token == other.token && self.team_id == other.team_id
     }
 
+    /// [`Self::same_credentials`], and the project routes its rows the same
+    /// way. A syncer built from one config must be rebuilt when it differs.
+    pub fn same_sync_route(&self, other: &CloudConfig) -> bool {
+        self.same_credentials(other)
+            && self.team_only == other.team_only
+            && self.team_auto_promote == other.team_auto_promote
+    }
+
     /// Clear authentication (logout)
     pub fn logout(&mut self) {
         self.token = None;

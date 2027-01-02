@@ -15,7 +15,8 @@
 //! [`reconcile_task_sync`], which the daemon calls from a background thread.
 //!
 //! The cache lives for the process. A cloud login or logout after the first
-//! open takes effect when the process restarts.
+//! open takes effect when the process restarts. Its team and `cloud.team_only`
+//! are read again for each write.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -65,7 +66,7 @@ fn open_task_store_unreconciled(cas_dir: &Path) -> Result<Arc<dyn TaskStore>> {
         let queue = SyncQueue::open(cas_dir)?;
         queue.init()?;
         let store = SyncingTaskStore::new(base_store, Arc::new(queue))
-            .with_cloud_config(Arc::new(cloud_config));
+            .with_live_cloud_config(Arc::new(cloud_config));
         return Ok(Arc::new(store));
     }
     Ok(base_store)

@@ -600,7 +600,7 @@ pub fn open_store(cas_dir: &Path) -> Result<Arc<dyn Store>> {
                 let _ = queue.init();
                 return Ok(Arc::new(
                     SyncingEntryStore::new(base_store, Arc::new(queue))
-                        .with_cloud_config(Arc::new(cloud_config)),
+                        .with_live_cloud_config(Arc::new(cloud_config)),
                 ));
             }
         }
@@ -656,7 +656,7 @@ pub fn open_task_store(cas_dir: &Path) -> Result<Arc<dyn TaskStore>> {
             let queue = SyncQueue::open(cas_dir)?;
             queue.init()?;
             let store = SyncingTaskStore::new(base_store, Arc::new(queue))
-                .with_cloud_config(Arc::new(cloud_config));
+                .with_live_cloud_config(Arc::new(cloud_config));
             // A prior local task write may have committed immediately before
             // its outbox transaction failed or the process exited. A logged-in
             // store never falls back to an unsynced writer when this repair
@@ -712,7 +712,7 @@ pub fn open_skill_store(cas_dir: &Path) -> Result<Arc<dyn SkillStore>> {
                 let _ = queue.init();
                 return Ok(Arc::new(
                     SyncingSkillStore::new(base_store, Arc::new(queue))
-                        .with_cloud_config(Arc::new(cloud_config)),
+                        .with_live_cloud_config(Arc::new(cloud_config)),
                 ));
             }
         }
@@ -953,7 +953,7 @@ pub fn open_rule_store_with_sync(
                     sync.min_helpful,
                     queue,
                 )
-                .with_cloud_config(cloud_config)
+                .with_live_cloud_config(cloud_config)
                 .with_project_root(project_root.to_path_buf()),
             ));
         } else {

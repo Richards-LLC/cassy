@@ -324,7 +324,7 @@ impl EmbeddedDaemon {
         };
         if guard
             .as_ref()
-            .is_none_or(|syncer| !syncer.cloud_config().same_credentials(&login))
+            .is_none_or(|syncer| !syncer.cloud_config().same_sync_route(&login))
         {
             *guard = init_cloud_syncer(&self.config.cas_root);
         }

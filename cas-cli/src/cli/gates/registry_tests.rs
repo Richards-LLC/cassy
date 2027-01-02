@@ -81,7 +81,7 @@ async fn refusals_overrides_and_false_positives_body() {
     use cas_types::{Agent, AgentRole, Task, TaskStatus, Priority};
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_MODE", "1");
-    std::fs::write(dir.path().join("config.toml"), "[verification]\nenabled=true\n[qa]\nmode='per_task'\n").unwrap();
+    std::fs::write(dir.path().join("config.toml"), "[verification]\nenabled=true\nadvisory_only=false\n[qa]\nmode='per_task'\n").unwrap();
     crate::store::open_store(dir.path()).unwrap().init().unwrap();
     crate::store::open_rule_store(dir.path()).unwrap().init().unwrap();
     crate::store::open_skill_store(dir.path()).unwrap().init().unwrap();
@@ -185,11 +185,11 @@ async fn refusals_overrides_and_false_positives_body() {
     tasks.add(&epic).unwrap();
     let mut input: serde_json::Value = serde_json::from_str(&input).unwrap();
     input["tool_input"]["epic_id"] = serde_json::json!(epic.id);
-    // H-07 is demoted: the call proceeds and its refusal is still one counted fact.
+    // H-07 is demoted: the call proceeds and counts as one allowed warning.
     let output = crate::cli::hook::process_hook_input("PreToolUse", Ok(input.to_string()), false).unwrap();
     assert!(facts::hook_denial(&output).is_none());
     assert_eq!(facts::summarize(&store, before).unwrap().get("H-07"),
-        Some(&facts::Counts { refused: 1, allowed: 0, overridden: 1, false_positive: 0, shadowed: 0 }));
+        Some(&facts::Counts { refused: 0, allowed: 1, overridden: 1, false_positive: 0, shadowed: 0 }));
 
     // The shared observer distinguishes a tagged accepted override from a
     // successful read quoting the same code.

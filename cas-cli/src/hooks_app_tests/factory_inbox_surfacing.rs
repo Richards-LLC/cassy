@@ -1642,6 +1642,90 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
 }
 
 #[test]
+fn expired_quiet_broadcasts_reach_a_successor_codex_supervisor_as_references() {
+    use crate::types::{Agent, AgentRole};
+    let mut env = TestEnvGuard::temp_home();
+    supervisor_env(&mut env);
+    env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
+    let temp = TempDir::new().unwrap();
+    let store = store_at(&temp);
+    let agents = crate::store::open_agent_store(temp.path()).unwrap();
+    let register = |id: &str, name: &str, session: &str| {
+        let mut agent = Agent::new(id.into(), name.into());
+        agent.role = AgentRole::Supervisor;
+        agent.factory_session = Some(session.into());
+        agents.register(&agent).unwrap();
+    };
+    register("retired-other", "old-owl", "retired-session");
+    register("retired-here", "past-bear", SESSION);
+    let send = |agent: &str, name: &str, session: &str, body: &str| {
+        let id = store
+            .enqueue_urgent_with_outcome(name, "all_workers", body, Some(session), None, None, false,
+                Some(&cas_store::QueueOrigin::RegisteredAgent { agent_id: agent.into() }))
+            .unwrap()
+            .id();
+        rusqlite::Connection::open(temp.path().join("cas.db")).unwrap().execute(
+            "UPDATE prompt_queue SET created_at = ?1 WHERE id = ?2",
+            rusqlite::params![(chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339(), id],
+        ).unwrap();
+        id
+    };
+    let quiet = |text: &str| format!("{}\n{text}", cas_store::QUIET_MESSAGE_MARKER);
+    let old: Vec<(i64, String)> = (0..3).map(|n| {
+        let body = quiet(&format!("OLD-DIRECTIVE-{n}: stop work and rebase. {}", "detail ".repeat(100)));
+        (send("retired-other", "old-owl", "retired-session", &body), body)
+    }).collect();
+    // Controls: a same-session quiet broadcast and a waking one both recover whole.
+    send("retired-here", "past-bear", SESSION, &quiet("SAME-SESSION recovery"));
+    send("retired-other", "old-owl", "retired-session", "WAKING broadcast recovery");
+    agents.unregister("retired-other").unwrap();
+    agents.unregister("retired-here").unwrap();
+    register("current", "loyal-bear-96", SESSION);
+
+    assert_eq!(store.expire_stale_pending(cas_store::PROMPT_QUEUE_STALE_TTL_SECS).unwrap().len(), 5);
+    store.enqueue_with_session("peer", "supervisor", "CURRENT-ASK: which branch?", SESSION).unwrap();
+
+    let mut hook = input("supervisor");
+    hook.hook_event_name = "PostToolUse".into();
+    hook.tool_name = Some("Bash".into());
+    let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+    let Some(HookSpecificOutput::PostToolUse { additional_context: Some(context), .. }) =
+        output.hook_specific_output
+    else {
+        panic!("the Codex tool boundary must surface current mail");
+    };
+    assert!(!context.contains("OLD-DIRECTIVE"), "{context}");
+    for whole in ["CURRENT-ASK: which branch?", "SAME-SESSION recovery", "WAKING broadcast recovery"] {
+        assert!(context.contains(whole), "missing {whole}: {context}");
+    }
+
+    // Digest lines render at turn start only, so the index waits for the next turn.
+    let context = context_of(&handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap());
+    assert!(!context.contains("OLD-DIRECTIVE"), "{context}");
+    assert!(context.contains("3 expired quiet broadcasts from an earlier session"), "{context}");
+
+    // The digest names the index; the index names each original's card.
+    let named = |recipient: &str, session: &str, id: i64| {
+        store.poll_named_for_recipient(recipient, Some(session), &[id]).unwrap().pop().map(|row| row.prompt)
+    };
+    let conn = rusqlite::Connection::open(temp.path().join("cas.db")).unwrap();
+    let row_id = |key: String| conn
+        .query_row("SELECT id FROM prompt_queue WHERE dedupe_key = ?1", [key], |row| row.get::<_, i64>(0))
+        .unwrap();
+    let ids = old.iter().map(|(id, _)| id.to_string()).collect::<Vec<_>>().join(",");
+    let index_id = row_id(format!("delivery-abandoned-recovery:history:{ids}"));
+    assert!(context.contains(&format!("#{index_id} ")), "{context}");
+    let index = named("loyal-bear-96", SESSION, index_id).expect("the index stays readable");
+    for (id, body) in &old {
+        let card = row_id(format!("delivery-abandoned-recovery:{id}"));
+        assert!(index.contains(&format!("notification_id={card} (original #{id})")), "{index}");
+        assert!(named("loyal-bear-96", "other-session", card).is_none(), "another session cannot read it");
+        assert!(named("other-supervisor", SESSION, card).is_none(), "another recipient cannot read it");
+        assert!(named("loyal-bear-96", SESSION, card).unwrap().contains(body.as_str()));
+    }
+}
+
+#[test]
 fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
     let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);

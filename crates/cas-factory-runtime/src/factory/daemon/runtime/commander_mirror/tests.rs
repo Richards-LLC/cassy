@@ -1705,8 +1705,7 @@ fn codex_answers_the_verified_question_before_the_turn_ends() {
         row
     };
     let notice = "[incoming messages]\n\n--- from supervisor-notice:1 (message 900) ---\n[cas #900 agent-authored 2s first]\n\nBuild finished.\n";
-    let tool = || serde_json::json!({"timestamp":at,"type":"response_item",
-        "payload":{"type":"function_call_output","output":"ok"}});
+    let tool = |kind: &str| serde_json::json!({"timestamp":at,"type":"response_item","payload":{"type":kind}});
     let note = |id: &str, text: &str| serde_json::json!({"timestamp":at,"type":"response_item",
         "payload":{"type":"message","id":id,"role":"assistant","phase":"commentary",
             "content":[{"type":"output_text","text":text}]}});
@@ -1717,11 +1716,11 @@ fn codex_answers_the_verified_question_before_the_turn_ends() {
         input(&format!("Message from worker: Build finished. Earlier question:\n{envelope}")),
         note("worker-note", "Reviewing the worker result."),
         input(&operator), hook(""), note("operator-answer", "Three passed."),
-        input(&codex_incoming_questions(&queue, &[id, earlier])), hook(notice),
+        tool("function_call"), hook(&codex_incoming_questions(&queue, &[id, earlier])), tool("function_call_output"), hook(notice),
         input(&steered(tablet)), hook(""), input(&steered(latest)), hook(""),
         note("combined-answer", "The runtime suite passed without failures."),
         input("Message from CI: build finished"), note("ci-note", "No action needed."),
-        input(&steered(fresh)), hook(""), tool(), hook(notice),
+        input(&steered(fresh)), hook(""), tool("function_call"), hook(notice), tool("function_call_output"),
         note("notice-note", "Reading the build notice."),
     ] { writeln!(file, "{entry}").unwrap(); }
 

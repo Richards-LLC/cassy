@@ -108,14 +108,14 @@ fn codex_commander_ids(row: &Value) -> Vec<i64> {
 }
 
 /// Only the next assistant step after an operator envelope can answer it mid-turn. Codex writes
-/// each waiting message as its own row, followed by a hook-context row, so every input row since
-/// the previous step counts.
+/// each waiting message as its own row, followed by a hook-context row, and a question a tool hook
+/// delivers goes before that tool's output. Every input row since the previous step counts.
 pub(super) fn codex_commentary_questions(before: &[Value]) -> Vec<i64> {
     let mut ids = Vec::new();
     for row in before.iter().rev() {
         let kind = row.pointer("/payload/type").and_then(Value::as_str);
         match row["type"].as_str() {
-            Some("response_item") if kind == Some("reasoning") => continue,
+            Some("response_item") if matches!(kind, Some("reasoning" | "function_call_output" | "custom_tool_call_output")) => continue,
             Some("response_item") if kind == Some("message")
                 && matches!(row.pointer("/payload/role").and_then(Value::as_str), Some("user" | "developer")) => {
                 ids.extend(codex_commander_ids(row));

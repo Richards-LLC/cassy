@@ -127,6 +127,7 @@ esac
     // The pointer file: made by hitchhiker, for this project's vaults only.
     refused(&["env", "add-pointer", "API_KEY", "op://Private/api/key"], "line 1");
     refused(&["env", "add-pointer", "API_KEY", CANARY], "line 1");
+    assert_eq!(run("supervisor", &["env", "add-pointer", "API_KEY", "=", CANARY]).0, Some(2));
     assert!(!project.join(".env.op").exists());
     refused(&["env", "check"], "does not exist");
     Command::from_std(fixture.process("supervisor", &["token", "set"])).write_stdin("fixture-token\n").assert().success();
@@ -138,6 +139,8 @@ esac
         ("A=op://ps-other-dev/api/key", "not this project's"),
         ("A=op://ps-acme-dev/key", "not op://<project vault>"),
         (&format!("API_KEY={CANARY}"), "looks like it contains a secret"),
+        ("A=$OP_SERVICE_ACCOUNT_TOKEN", "op could expand"),
+        ("A=${NONE:-op:}//ps-other-dev/api/key", "op could expand"),
     ] {
         put(".env.op", &format!("OK=op://ps-acme-dev/api/key\n{line}\n"));
         refused(&inject, why);
@@ -146,7 +149,7 @@ esac
     put(".env.op", "# was op://Private/api/key\nAPI_KEY=op://ps-acme-dev/api/key\nLOG_LEVEL=debug\n");
     symlink(fixture.temp.path(), project.join("out")).unwrap();
     refused(&["env", "inject", "--to", "../.env"], "must stay inside");
-    refused(&["env", "inject", "--to", "out/.env"], "must stay inside");
+    refused(&["env", "inject", "--to", "./out/.env"], "must stay inside");
     refused(&["env", "inject", "--to", "notes.txt"], "must be named");
     refused(&["env", "inject", "--to", ".env.staging"], "does not ignore it");
     put(".env.tracked", "");
@@ -168,13 +171,13 @@ esac
     assert_eq!(std::fs::read_to_string(&env).unwrap(), format!("API_KEY={CANARY}\n"));
     assert_eq!(env.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     let input = || std::fs::read_to_string(home.join("op-input")).unwrap();
-    assert_eq!(input(), "API_KEY=op://ps-acme-dev/api/key\nLOG_LEVEL=debug\n");
+    assert_eq!(input(), "API_KEY=\"op://ps-acme-dev/api/key\"\nLOG_LEVEL=debug\n");
     refused(&inject, "already exists");
 
     std::fs::remove_file(home.join("op-input")).unwrap();
     let uses_it = "[ \"API_KEY=$API_KEY\" = \"$(cat .env)\" ] && [ -z \"$OP_SERVICE_ACCOUNT_TOKEN\" ] && exit 7";
     assert_eq!(run("supervisor", &["env", "run", "--", "sh", "-c", uses_it]).0, Some(7));
-    assert_eq!(input(), "API_KEY=op://ps-acme-dev/api/key\nLOG_LEVEL=debug\n");
+    assert_eq!(input(), "API_KEY=\"op://ps-acme-dev/api/key\"\nLOG_LEVEL=debug\n");
 
     let (code, text) = run("supervisor", &["env", "check"]);
     let report: serde_json::Value = serde_json::from_str(&text).unwrap();

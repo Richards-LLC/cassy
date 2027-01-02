@@ -98,14 +98,15 @@ impl EnvOp {
     }
 
     /// The checked pairs, in a temporary file for `op`, and their keys. Comments are left out because `op`
-    /// would resolve a pointer in one.
+    /// would resolve a pointer in one. Pointers are quoted so that a `#` in a secret does not start a comment.
     fn pointers(&self) -> anyhow::Result<(tempfile::NamedTempFile, Vec<String>)> {
         let invalid = |issues| GuideError::Invalid { issues };
         let text = self.read().map_err(invalid)?;
         let entries = env_op_entries(&text, Some(&self.vaults())).map_err(invalid)?;
         let mut file = tempfile::NamedTempFile::new()?;
         for (key, value) in &entries {
-            writeln!(file, "{key}={value}")?;
+            let quote = if value.starts_with("op://") { "\"" } else { "" };
+            writeln!(file, "{key}={quote}{value}{quote}")?;
         }
         Ok((file, entries.into_iter().map(|(key, _)| key.to_owned()).collect()))
     }
@@ -222,7 +223,7 @@ impl EnvOp {
 
 /// `path` under `checkout`, whose folder exists and is reached without symlinks.
 fn inside(checkout: &Path, path: &Path) -> Result<PathBuf, EnvRefusal> {
-    let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
+    let plain = path.components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
     let full = checkout.join(path);
     let real = full.parent().is_some_and(|dir| dir.canonicalize().is_ok_and(|real| real == dir));
     if plain && real { Ok(full) } else { Err(EnvRefusal::UnsafePath) }

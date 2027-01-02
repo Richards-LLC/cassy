@@ -695,7 +695,7 @@ pub fn is_env_op_contract(text: &str) -> bool {
 }
 
 /// The `KEY=VALUE` pairs of a safe `.env.op`, without its comments, or every problem by line. With `vaults`,
-/// a pointer to any other vault is a problem.
+/// a pointer to any other vault is a problem, and so is a literal that `op` would expand into something else.
 pub(super) fn env_op_entries<'a>(text: &'a str, vaults: Option<&[&str]>) -> Result<Vec<(&'a str, &'a str)>, Vec<Issue>> {
     use regex::Regex;
     use std::sync::LazyLock;
@@ -738,6 +738,10 @@ pub(super) fn env_op_entries<'a>(text: &'a str, vaults: Option<&[&str]>) -> Resu
             }
             if value.to_ascii_lowercase().contains("op://") {
                 return Err("is not op://<project vault>/<item>/<field>");
+            }
+            let bare = ['"', '\''].iter().find_map(|quote| value.strip_prefix(*quote)?.strip_suffix(*quote)).unwrap_or(value);
+            if vaults.is_some() && bare.contains(['$', '\\', '`', '"', '\'']) {
+                return Err("has a variable, escape or stray quote, which op could expand");
             }
         }
         if SECRET_ASSIGNMENT.is_match(line) || is_credential(line) { Err(SECRET) } else { Ok(()) }

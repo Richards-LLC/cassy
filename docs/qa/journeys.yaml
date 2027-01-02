@@ -4040,6 +4040,16 @@ bug_families:
     tasks: [cas-6b04d20c]
     invariants: [HUB-J22-REPLY-IMAGES, HUB-J22-REPLY-FILES]
     journeys: [HUB-J22]
+  pending-send-displacement:
+    title: A full waiting queue refuses the next send instead of dropping accepted ones, and old-format originals clear only after their move is saved
+    tasks: [cas-658c65f5]
+    invariants: [HUB-J12-DURABLE-SEND-REF]
+    journeys: [HUB-J12]
+  repeated-enter-during-restore:
+    title: Enter repeated on an unchanged draft while kept messages restore sends one message, and the same words sent again afterwards are a new message
+    tasks: [cas-0dc9e7ea]
+    invariants: [HUB-J5-GOAL, HUB-J12-DURABLE-SEND-REF]
+    journeys: [HUB-J5]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

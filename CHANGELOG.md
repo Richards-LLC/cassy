@@ -7,6 +7,51 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.50.0] - 2027-01-02
+
+### Fixed — Factory
+
+- **Queued check results stay with the work that earned them** — Was: a queued worker check that ended up
+  building alone could still report a pass after its task was claimed again. Its output could also be recorded
+  as a run of one commit when a shared build produced it. Now: every queued check must still hold its original
+  claim and landing branch before it builds or reports, and output from a shared build is refused as proof for a single commit.
+- **Shared builds follow each task's landing branch** — Was: tasks in different epics could share a build for
+  the main branch. Now: only changes landing on the same branch are built together.
+- **A failed shared build lists only what it ran** — Was: selections after the first failure were listed as
+  run. Now: they are listed as not run.
+
+### Fixed — Commander
+
+- **Waiting messages are never dropped to make room** — Was: a 21st unsent message, or one past the storage
+  limit, silently pushed out an older message Commander had already accepted. Now: the new message is refused
+  with a notice and stays in the composer, and every message already accepted still sends.
+- **Upgrading keeps old unsent messages** — Was: if browser storage refused to move unsent messages from the
+  old format, Commander deleted them anyway. Now: the originals stay until the move is saved, and the move is
+  tried again on the next send or reload.
+
+### Changed — Factory
+
+- **Retry the change a failed build points to** — Was: Cassy built each queued change separately.
+  Now: when a shared build fails and the log identifies one likely cause, Cassy retries that change
+  alone and checks the rest together. In the three-change test, this took three builds including
+  the failed build. Splitting the group in half took five. Cassy still splits in half when the cause is unclear.
+- **Queued worker checks share one build** — Was: workers waiting for a builder each compiled the same crates
+  separately. Now: when a builder frees, compatible waiting changes for the same target are merged into a
+  private candidate, compiled once and tested together. Each worker still gets its own result, which names
+  the candidate and is never shown as a run of its own commit.
+- **A failing group is split, not failed as a whole** — A conflicting change goes back to the queue, a failed
+  group is halved and rerun, and a change whose tests the combined build did not prove runs alone. The failed
+  combination stays on the receipt for review.
+
+### Fixed — Cloud sync
+
+- **A refused push is reported as a failure** — Was: when the project slug had
+  changed, `cas cloud push` exited 0 and `cas cloud sync` could print "Push
+  complete" without the reason. Now: both exit with an error and give the reason
+  in text and `--json`. Sync stops there, so it sends and pulls nothing, and
+  queued rows stay queued until you confirm with `cas cloud push --rehome` or
+  restore the old slug.
+
 ## [5.49.0] - 2027-01-02
 
 ### Fixed — Cloud sync

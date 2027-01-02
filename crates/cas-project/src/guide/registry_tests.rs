@@ -637,3 +637,153 @@ fn a_git_remote_url_may_name_an_ssh_login_but_never_a_credential() {
         assert!(!onboarding_cli::has_credential(url), "{url}");
     }
 }
+
+/// A stand-in `op` and a real terminal. Each of `keys` is typed after its prompt appears.
+#[cfg(unix)]
+#[test]
+fn only_a_person_at_a_terminal_reveals_or_changes_one_secret_of_their_project() {
+    use crate::guide::{Caller, SecretAction::{self, *}, SecretTarget, secret_item};
+    use cas_runtime::config::operator_policy::InvocationContext;
+    use std::ffi::CStr;
+    use std::io::{Read, Write};
+    use std::os::{fd::FromRawFd, unix::fs::PermissionsExt};
+
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let home = env.home().to_path_buf();
+    let op = home.join(".local/bin/op");
+    std::fs::create_dir_all(op.parent().unwrap()).unwrap();
+    let script = r#"#!/bin/sh
+cd "$HOME" && echo "$*" >> calls
+case "$1 $2" in
+"read "*) printf 'old-secret\033[2J' ;;
+"item list") echo '[{"id":"itm1","title":"api"},{"id":"itm2","title":"twin"},{"id":"itm3","title":"twin"}]' ;;
+"item get") cat item ;;
+*) cat > written
+   [ /dev/fd/1 -ef /dev/null ] && [ /dev/fd/2 -ef /dev/null ] && echo discarded >> calls
+   [ ! -e fail ] ;;
+esac
+"#;
+    std::fs::write(&op, script).unwrap();
+    std::fs::set_permissions(&op, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let item = r#"{"id":"itm1","title":"api","version":3,"category":"API_CREDENTIAL","fields":[{"id":"KEY","type":"CONCEALED","label":"KEY","value":"old-secret"},{"id":"f2","label":"OTHER","value":"kept \u0041"}]}"#;
+    std::fs::write(home.join("item"), item).unwrap();
+
+    let (_dir, guide) = checkout();
+    let cassy = project("cas-src", "Richards-LLC/cassy");
+    let unsaved = project("fresh-key", "Acme/fresh");
+    let person = InvocationContext { stdin_is_terminal: true, stdout_is_terminal: true, ..Default::default() };
+    // Returns the outcome, what the terminal showed, op's calls and op's stdin.
+    let run = |context: &InvocationContext, root: &Path, action: SecretAction, item: &str, keys: &[(&str, &str)]| {
+        let _ = std::fs::remove_file(home.join("calls"));
+        let _ = std::fs::remove_file(home.join("written"));
+        let (mut master, mut slave) = (0, 0);
+        // SAFETY: both out-pointers are valid, and the null name, settings and size are allowed.
+        let opened = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+        assert_eq!(opened, 0);
+        // SAFETY: openpty just returned these descriptors, nothing else owns them, and the name is copied at once.
+        let (mut master, slave, name) = unsafe {
+            let name = CStr::from_ptr(libc::ttyname(slave)).to_str().unwrap().to_owned();
+            (std::fs::File::from_raw_fd(master), std::fs::File::from_raw_fd(slave), name)
+        };
+        std::thread::scope(|scope| {
+            let shown = scope.spawn(move || {
+                let (mut shown, mut seen, mut buffer) = (String::new(), 0, [0; 4096]);
+                let mut keys = keys.iter().peekable();
+                while let Ok(n @ 1..) = master.read(&mut buffer) {
+                    shown.push_str(std::str::from_utf8(&buffer[..n]).unwrap());
+                    if let Some((prompt, typed)) = keys.peek()
+                        && let Some(at) = shown[seen..].find(prompt)
+                    {
+                        seen += at + prompt.len();
+                        master.write_all(typed.as_bytes()).unwrap();
+                        keys.next();
+                    }
+                }
+                assert!(keys.next().is_none(), "a prompt never appeared: {shown}");
+                shown
+            });
+            let caller = Caller { project_root: Some(root.into()), ..Caller::default() };
+            let target = SecretTarget { prod: false, item, field: "KEY" };
+            let outcome = secret_item(action, target, &guide, &caller, context, Path::new(&name)).map_err(|error| format!("{error:#}"));
+            drop(slave);
+            let file = |name| std::fs::read_to_string(home.join(name)).unwrap_or_default();
+            (outcome, shown.join().unwrap(), file("calls"), file("written"))
+        })
+    };
+
+    let with = |name: &str| InvocationContext { env_names: [name.to_owned()].into(), ..person.clone() };
+    let refused = [
+        with("CAS_AGENT_ROLE"),
+        with("OP_SERVICE_ACCOUNT_TOKEN"),
+        with("OP_CONNECT_TOKEN"),
+        InvocationContext { ancestors: vec!["claude".into()], ..person.clone() },
+        InvocationContext { cgroup: "0::/user.slice/cas-worker-example".into(), ..person.clone() },
+        InvocationContext { stdin_is_terminal: false, ..person.clone() },
+    ];
+    for action in [Reveal, Create, Rotate] {
+        let scopes = [(&person, unsaved.path(), "api"), (&person, cassy.path(), "../ps-other-dev/api"), (&person, cassy.path(), "--vault=Private")];
+        for (context, root, item) in refused.iter().map(|context| (context, cassy.path(), "api")).chain(scopes) {
+            let (outcome, shown, calls, _) = run(context, root, action, item, &[]);
+            assert!(outcome.is_err() && shown.is_empty() && calls.is_empty(), "{action:?} {context:?} {item}: {outcome:?} {shown} {calls}");
+        }
+    }
+
+    let person = |action, item: &str, keys: &[(&str, &str)]| run(&person, cassy.path(), action, item, keys);
+    let (outcome, shown, calls, _) = person(Reveal, "api", &[("to clear.", "x")]);
+    assert_eq!((outcome.as_deref(), calls.as_str()), (Ok("ps-cassy-dev"), "read --no-newline op://ps-cassy-dev/api/KEY\n"));
+    let (before, after) = shown.split_once("old-secret\\u{1b}[2J").unwrap();
+    assert!(before.starts_with("\x1b[?1049h") && after.ends_with("\x1b[2J\x1b[H\x1b[?1049l"), "{shown:?}");
+
+    const LIST: &str = "item list --vault ps-cassy-dev --format json\n";
+    let typed = ("cancels.", "new-\"secreté\x7f\rline\r\x04");
+    let (outcome, shown, calls, written) = person(Create, "fresh", &[typed, ("to cancel.", "y")]);
+    assert!(outcome.is_ok() && !shown.contains("new-"), "{outcome:?} {shown}");
+    assert_eq!(calls, format!("{LIST}item create --vault ps-cassy-dev -\ndiscarded\n"));
+    let value = "new-\"secret\nline";
+    let fields = serde_json::json!([{"id": "KEY", "label": "KEY", "type": "CONCEALED", "value": value}]);
+    assert_eq!(
+        serde_json::from_str::<Json>(&written).unwrap(),
+        serde_json::json!({"title": "fresh", "category": "API_CREDENTIAL", "fields": fields})
+    );
+
+    let (outcome, shown, calls, written) = person(Rotate, "api", &[typed, ("to cancel.", "y")]);
+    assert!(outcome.is_ok() && !shown.contains("secret"), "{outcome:?} {shown}");
+    assert_eq!(
+        calls,
+        format!("{LIST}item get itm1 --vault ps-cassy-dev --format json --reveal\nitem edit itm1 --vault ps-cassy-dev\ndiscarded\n")
+    );
+    let mut expected: Json = serde_json::from_str(item).unwrap();
+    expected["fields"][0]["value"] = value.into();
+    assert_eq!(serde_json::from_str::<Json>(&written).unwrap(), expected);
+
+    for (action, item, keys) in [
+        (Create, "fresh", &[("cancels.", "new\x03")][..]),
+        (Create, "fresh", &[typed, ("to cancel.", "\r")]),
+        (Rotate, "api", &[typed, ("to cancel.", "n")]),
+        (Create, "fresh", &[("cancels.", "\x04")]),
+        (Create, "api", &[]),
+        (Rotate, "fresh", &[]),
+        (Rotate, "twin", &[]),
+    ] {
+        let (outcome, _, calls, _) = person(action, item, keys);
+        assert!(outcome.is_err(), "{action:?} {item}");
+        assert_eq!(calls, LIST, "{action:?} {item}");
+    }
+
+    std::fs::write(home.join("fail"), "").unwrap();
+    for (action, item) in [(Create, "fresh"), (Rotate, "api")] {
+        let error = person(action, item, &[typed, ("to cancel.", "y")]).0.unwrap_err();
+        assert!(error.contains("did not confirm the write") && !error.contains("secret"), "{error}");
+    }
+    for unsafe_item in [
+        item.replace("API_CREDENTIAL", "LOGIN"),
+        item.replace("\"version\"", "\"files\":[],\"version\""),
+        item.replace("f2", "KEY"),
+        "old-secret".into(),
+    ] {
+        std::fs::write(home.join("item"), &unsafe_item).unwrap();
+        let (outcome, _, _, written) = person(Rotate, "api", &[typed, ("to cancel.", "y")]);
+        let error = outcome.unwrap_err();
+        assert!(written.is_empty() && !error.contains("old-secret"), "{error}");
+    }
+}

@@ -5,11 +5,12 @@ use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use cas_project::guide::{Caller, Guide, GuideError, TokenError, TokenStore, hitchhiker, registered_root, service_account};
+use cas_project::guide::{Caller, Guide, GuideError, SecretAction, SecretTarget, TokenError, TokenStore, hitchhiker, registered_root, secret_item, service_account};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 
 use super::JsonReportedFailure;
+use crate::config::operator_policy::InvocationContext;
 use crate::mcp::tools::service::guide_ops;
 
 #[derive(Subcommand, Debug)]
@@ -57,6 +58,9 @@ pub enum GuideCommands {
     /// Keep each project's 1Password service-account token in a private file on this machine
     #[command(subcommand)]
     Token(TokenCommands),
+    /// Show or change one 1Password field of the current project, only for a person at their own terminal
+    #[command(subcommand)]
+    Secret(SecretCommands),
     /// Run `hitchhiker` with one project's 1Password token, which only that process receives
     Exec {
         /// Cassy project key or Guide slug (default: the current project)
@@ -66,6 +70,27 @@ pub enum GuideCommands {
         #[arg(last = true, required = true)]
         args: Vec<OsString>,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SecretCommands {
+    /// Show one value on a private screen until you press a key
+    Reveal(SecretField),
+    /// Create an item holding one hidden value that you type and confirm
+    Create(SecretField),
+    /// Replace one value of an existing item with one that you type and confirm
+    Rotate(SecretField),
+}
+
+#[derive(Args, Debug)]
+pub struct SecretField {
+    /// Item name
+    item: String,
+    /// Field name, such as API_KEY
+    field: String,
+    /// Which of this project's two vaults
+    #[arg(long, value_parser = ["dev", "prod"])]
+    vault: String,
 }
 
 #[derive(Subcommand, Debug)]
@@ -107,6 +132,10 @@ pub fn execute(cmd: &GuideCommands, json: bool) -> Result<()> {
                 println!("{}", text("fix"));
             }
         }
+        GuideCommands::Secret(_) if !json => {
+            let text = |field: &str| value[field].as_str().unwrap_or("");
+            println!("{}: {} of {} in {}", text("status"), text("field"), text("item"), text("vault"));
+        }
         _ => println!("{value:#}"),
     }
     if guide_ops::sync_failed(&value) {
@@ -128,6 +157,19 @@ fn exec(project: Option<&str>, args: &[OsString]) -> Result<()> {
 
 fn caller() -> Caller {
     Caller::from_env(crate::store::find_cas_root().ok().and_then(|root| Some(root.parent()?.to_path_buf())))
+}
+
+/// Reports what was done, never the value.
+fn secret(cmd: &SecretCommands) -> Result<Value> {
+    let (action, status, of) = match cmd {
+        SecretCommands::Reveal(of) => (SecretAction::Reveal, "shown", of),
+        SecretCommands::Create(of) => (SecretAction::Create, "created", of),
+        SecretCommands::Rotate(of) => (SecretAction::Rotate, "rotated", of),
+    };
+    let target = SecretTarget { prod: of.vault == "prod", item: &of.item, field: &of.field };
+    let context = InvocationContext::from_process();
+    let vault = secret_item(action, target, &Guide::configured()?, &caller(), &context, Path::new("/dev/tty"))?;
+    Ok(json!({"status": status, "vault": vault, "item": of.item, "field": of.field}))
 }
 
 fn token(cmd: &TokenCommands) -> Result<Value> {
@@ -204,6 +246,7 @@ fn run(cmd: &GuideCommands) -> Result<Value> {
         }
         GuideCommands::Save { file, project } => guide_ops::save(project.as_deref(), &read_document(file)?)?,
         GuideCommands::Token(cmd) => token(cmd)?,
+        GuideCommands::Secret(cmd) => secret(cmd)?,
         GuideCommands::Exec { .. } => unreachable!("execute runs hitchhiker itself"),
     })
 }

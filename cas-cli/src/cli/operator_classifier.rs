@@ -7,6 +7,7 @@ use clap::error::ErrorKind;
 
 use crate::cli::factory::hold::HoldCommand;
 use crate::cli::factory::{FactoryArgs, FactoryCommands};
+use crate::cli::guide_cmd::GuideCommands;
 use crate::cli::hub::HubCommands;
 use crate::cli::qa::QaCommand;
 use crate::cli::qa_rapid_response::RapidResponseCommand;
@@ -67,6 +68,9 @@ fn operator_only_cas_invocation(command: &Commands) -> Option<&'static str> {
         }
         Commands::Factory(factory) if factory.command.is_none() => {
             Some("Launching a factory (`cas factory`)")
+        }
+        Commands::Guide(GuideCommands::Secret(_)) => {
+            Some("Revealing or changing a project secret (`cas guide secret`)")
         }
         Commands::Qa(QaCommand::RapidResponse(args)) => match args.command {
             RapidResponseCommand::Status => None,
@@ -144,6 +148,7 @@ mod tests {
             "qa outcome-override cas-phase --reason accepted",
             "task recovery-decision --scope cas-ep1c --note contained",
             "task qa-walk cas-ep1c final_only",
+            "guide secret reveal api API_KEY --vault dev",
         ] {
             assert!(operator_action(line).is_some(), "{line}");
         }
@@ -155,6 +160,7 @@ mod tests {
             "hub",
             "config get factory.write_roots",
             "qa rapid-response status",
+            "guide token status",
         ] {
             assert_eq!(operator_action(line), None, "{line}");
         }

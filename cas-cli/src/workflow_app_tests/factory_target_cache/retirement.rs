@@ -679,6 +679,8 @@ fn named_reclaim_takes_retired_slot_of_deleted_checkout_cas_a0a4() {
 #[test]
 fn admission_reclaims_retired_slot_of_project_with_higher_watermark_cas_5d897194() {
     use cas_store::KnownRepoStore;
+    #[cfg(target_os = "macos")]
+    let _idle = LiveSlotsFixture::set(Some(Default::default()));
     let (_env, temp, root, target, mut task, _) = retired_abandoned_slot();
     let root_b = crate::store::init_cas_dir(&temp.path().canonicalize().unwrap().join("project-b")).unwrap();
     for (cas, high) in [(&root, 93), (&root_b, 85)] {
@@ -725,6 +727,12 @@ fn admission_reclaims_retired_slot_of_project_with_higher_watermark_cas_5d897194
     fs::create_dir_all(review.parent().unwrap()).unwrap();
     fs::write(&review, b"review output").unwrap();
     drop(walk);
+    #[cfg(target_os = "macos")]
+    for (verdict, why) in [(None, "incomplete evidence"), (Some([target.clone()].into()), "a live user")] {
+        let _busy = LiveSlotsFixture::set(verdict);
+        admit();
+        assert!(target.exists(), "{why} keeps the slot");
+    }
     let admitted = admit();
     assert!(!target.exists(), "{}", admitted.refusal_message());
     assert!(admitted.violations().is_empty(), "{:?}", admitted.violations());

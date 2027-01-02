@@ -34,6 +34,8 @@ pub mod scratch;
 pub use integration::{ProcessGroup, TargetCacheHooks};
 #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
 pub use named::ProcessFixture;
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+pub use named::LiveSlotsFixture;
 pub use lane::LanePreviewRecord;
 
 const INVENTORY_BUDGET: Duration = Duration::from_secs(8);
@@ -2187,6 +2189,10 @@ fn process_uses(worktree: &Path, cache: &Path, own_lock_fd: Option<i32>) -> bool
 fn live_slots(
     _: &Path, slots: &Path, descriptors: &[i32], deadline: Option<Instant>,
 ) -> Option<HashSet<PathBuf>> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(verdict) = named::LiveSlotsFixture::verdict() {
+        return verdict;
+    }
     let pids = macos_process_ids().ok()?;
     let own = std::process::id() as libc::pid_t;
     if !pids.contains(&own) || pids.iter().any(|pid| *pid < 0) {
@@ -2204,6 +2210,7 @@ fn live_slots(
         if macos_slot_paths(pid, slots, exempt, &mut args, &mut live, deadline).is_none()
             && !macos_unreadable_process_is_irrelevant(pid, uid)
         {
+            tracing::warn!(pid, "macOS process evidence is incomplete; idle build slots are kept");
             return None;
         }
     }
@@ -2330,8 +2337,11 @@ fn mark_mapped_slots(
             Err(error) if saw_file && error.raw_os_error() == Some(libc::EINVAL) => return Some(()),
             Err(_) => return None,
         };
-        if address < cursor || size == 0 { return None; }
-        cursor = address.checked_add(size)?;
+        // macOS reports an unmapped gap as an empty region at its far end; the
+        // next query starts there. An answer that does not advance is unknown.
+        let next = address.checked_add(size)?;
+        if address < cursor || next <= cursor { return None; }
+        cursor = next;
         if let Some(path) = path {
             saw_file = true;
             mark_slot_path(live, slots, &path);

@@ -334,13 +334,16 @@ fn native_slot_evidence_blocks_original_or_quarantined_paths_and_unavailable_inv
     live.clear();
     mark_mapped_slots(&mut live, slots, |cursor| match cursor {
         0 => Ok((4096, 4096, None)),
-        8192 => Ok((8192, 4096, Some(renamed.join("debug/deps/libtest.dylib")))),
-        12288 => Err(io::Error::from_raw_os_error(libc::EINVAL)),
+        // An empty region at the end of a gap, as macOS 27 reports it.
+        8192 => Ok((1 << 20, 0, None)),
+        1_048_576 => Ok((1 << 20, 4096, Some(renamed.join("debug/deps/libtest.dylib")))),
+        1_052_672 => Err(io::Error::from_raw_os_error(libc::EINVAL)),
         _ => panic!("incorrect region cursor"),
     }).unwrap();
     assert_eq!(block(Some(&live)), Some(CacheDisposition::LiveProcess));
     assert!(mark_mapped_slots(&mut live, slots, |_| Err(io::ErrorKind::PermissionDenied.into())).is_none());
     assert!(mark_mapped_slots(&mut live, slots, |_| Ok((0, 0, None))).is_none());
+    assert!(mark_mapped_slots(&mut live, slots, |_| Ok((4096, 0, None))).is_none(), "no progress past an empty region");
 }
 
 #[cfg(target_os = "linux")]

@@ -38,6 +38,34 @@ impl Drop for ProcessFixture {
     }
 }
 
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+thread_local! {
+    static LIVE_SLOTS: std::cell::RefCell<Option<Option<HashSet<PathBuf>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// This thread's process scan verdict, replacing the host-wide one: the slots
+/// in use, or `None` when the evidence is incomplete.
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+pub struct LiveSlotsFixture(Option<Option<HashSet<PathBuf>>>);
+
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+impl LiveSlotsFixture {
+    pub fn set(verdict: Option<HashSet<PathBuf>>) -> Self {
+        Self(LIVE_SLOTS.with(|fixture| fixture.replace(Some(verdict))))
+    }
+
+    pub(super) fn verdict() -> Option<Option<HashSet<PathBuf>>> {
+        LIVE_SLOTS.with(|fixture| fixture.borrow().clone())
+    }
+}
+
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+impl Drop for LiveSlotsFixture {
+    fn drop(&mut self) {
+        LIVE_SLOTS.with(|fixture| fixture.replace(self.0.take()));
+    }
+}
+
 /// Derive only an exact worker target in this store's managed namespace.
 /// No directory inventory, wildcard expansion or ownership adoption occurs.
 pub(super) fn worktree(cas_root: &Path, path: &Path) -> Option<PathBuf> {

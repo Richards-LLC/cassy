@@ -325,6 +325,10 @@ fn retirement_process_uses(worktree: &Path, cache: &Path, descriptors: &[i32]) -
         #[cfg(target_os = "macos")]
         let used = {
             let _ = descriptors;
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(verdict) = named::LiveSlotsFixture::verdict() {
+                return slot_process_block(verdict.as_ref(), cache, cache).map(|_| UNNAMED_HOLDER.into());
+            }
             macos_process_arguments_use(worktree, cache)
         };
         #[cfg(not(target_os = "macos"))]

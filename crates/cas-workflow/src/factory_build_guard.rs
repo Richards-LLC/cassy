@@ -397,7 +397,11 @@ impl BuildGuardSnapshot {
                             if self.holders.is_empty() {
                                 String::new()
                             } else {
-                                format!(". Cleanup did not free enough; largest kept caches: {}", self.holders.join(", "))
+                                format!(". Cleanup did not free enough; largest kept caches: {}{}", self.holders.join(", "),
+                                    if cfg!(target_os = "macos") {
+                                        format!(". To reclaim an idle one, run in its project's terminal: {}",
+                                            crate::factory_target_cache::TERMINAL_RECLAIM_COMMAND)
+                                    } else { String::new() })
                             },
                         ));
                     }

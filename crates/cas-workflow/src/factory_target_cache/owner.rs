@@ -154,11 +154,20 @@ fn owner_live(record: &Record) -> io::Result<bool> {
     }
 }
 
-/// Whether recorded and current `(dev, ino)` name the same file. macOS assigns
-/// a volume's device number at boot, so a restart renumbers every record; there
-/// the inode, path and generation marker carry the identity.
-fn same_file(current: (u64, u64), recorded: (u64, u64)) -> bool {
-    current.1 == recorded.1 && (cfg!(target_os = "macos") || current.0 == recorded.0)
+/// A current `(dev, ino)` and the recorded one it must match.
+type FileMatch = ((u64, u64), (u64, u64));
+
+/// Whether every current file is the recorded one. macOS assigns volume device
+/// numbers at boot, so a restart renumbers whole records: there, inodes may match
+/// under new numbers only if every number changed and files that shared a volume
+/// still do. One moved file is another volume. Callers also check the path and
+/// generation marker.
+fn same_files(files: &[FileMatch]) -> bool {
+    files.iter().all(|(now, then)| now.1 == then.1)
+        && (files.iter().all(|(now, then)| now.0 == then.0)
+            || cfg!(target_os = "macos")
+                && files.iter().all(|(now, then)| now.0 != then.0
+                    && files.iter().all(|(other, before)| (now.0 == other.0) == (then.0 == before.0))))
 }
 
 fn write_record(path: &Path, record: &Record) -> io::Result<()> {
@@ -290,10 +299,7 @@ pub fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> i
         }
         let Ok(Some(mut lease)) = open_target(&cas_root, &previous.worktree, &target, false) else { continue };
         if lease.record != previous || !lease.record.released { continue; }
-        let tree = worktree_metadata(&worktree)?;
-        lease.record.worktree = worktree;
-        lease.record.worktree_dev = tree.dev();
-        lease.record.worktree_ino = tree.ino();
+        lease.bind_worktree(worktree, &target)?;
         lease.record.released = false;
         lease.record.task_id = task_id.map(str::to_owned);
         lease.record.failed_handoff_task = None;
@@ -319,7 +325,7 @@ fn release_missing_slot(record_path: &Path, record: &Record, target: &Path) -> i
     let mut current = read_record(record_path)?;
     if current != *record
         || !at_path.is_file()
-        || !same_file((held.dev(), held.ino()), lease)
+        || !same_files(&[((held.dev(), held.ino()), lease)])
         || (at_path.dev(), at_path.ino()) != (held.dev(), held.ino())
         || !fs::symlink_metadata(target).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     {
@@ -386,10 +392,7 @@ pub(super) fn adopt_predecessor_slot(
     if in_use(&target, &[lease.fd()]) {
         return Ok(Err("a live process uses the slot target or process evidence is unavailable".into()));
     }
-    let tree = worktree_metadata(successor)?;
-    lease.record.worktree = successor.to_path_buf();
-    lease.record.worktree_dev = tree.dev();
-    lease.record.worktree_ino = tree.ino();
+    lease.bind_worktree(successor.to_path_buf(), &target)?;
     lease.record.failed_handoff_task = None;
     write_record(&lease.record_path, &lease.record).map(Ok)
 }
@@ -730,6 +733,18 @@ pub(super) fn open_target(
 }
 
 impl Lease {
+    /// Point a verified slot at `worktree`, recording today's device numbers
+    /// for all three files so the record stays consistent.
+    fn bind_worktree(&mut self, worktree: PathBuf, target: &Path) -> io::Result<()> {
+        let tree = worktree_metadata(&worktree)?;
+        self.record.worktree = worktree;
+        self.record.worktree_dev = tree.dev();
+        self.record.worktree_ino = tree.ino();
+        self.record.target_dev = private_metadata(target)?.dev();
+        self.record.lease_dev = self.file.metadata()?.dev();
+        Ok(())
+    }
+
     pub(super) fn release_slot(&mut self, task_id: Option<&str>) -> io::Result<()> {
         self.record.released = true;
         self.record.task_id = task_id.map(str::to_owned).or_else(|| self.record.task_id.take());
@@ -748,6 +763,7 @@ impl Lease {
     }
 
     pub fn revalidate(&self, actual_target: &Path) -> io::Result<bool> {
+        let mut files: Vec<FileMatch> = Vec::new();
         let tree_matches = if self.record.released {
             true
         } else if self.removed_worktree {
@@ -759,11 +775,14 @@ impl Lease {
             crate::factory_scratch::removed_worker(cas_root, &self.record.worktree)
         } else {
             let tree = worktree_metadata(&self.record.worktree)?;
-            same_file((tree.dev(), tree.ino()), (self.record.worktree_dev, self.record.worktree_ino))
+            files.push(((tree.dev(), tree.ino()), (self.record.worktree_dev, self.record.worktree_ino)));
+            true
         };
         let target = private_metadata(actual_target)?;
         let lock = self.file.metadata()?;
         let current_lock = private_metadata(&self.lock_path)?;
+        files.push(((target.dev(), target.ino()), (self.record.target_dev, self.record.target_ino)));
+        files.push(((lock.dev(), lock.ino()), (self.record.lease_dev, self.record.lease_ino)));
         let marker = actual_target.join(MARKER);
         if !private_metadata(&marker)?.is_file() {
             return Ok(false);
@@ -778,8 +797,7 @@ impl Lease {
             && tree_matches
             && target.is_dir()
             && current_lock.is_file()
-            && same_file((target.dev(), target.ino()), (self.record.target_dev, self.record.target_ino))
-            && same_file((lock.dev(), lock.ino()), (self.record.lease_dev, self.record.lease_ino))
+            && same_files(&files)
             && (current_lock.dev(), current_lock.ino()) == (lock.dev(), lock.ino()))
     }
 
@@ -1065,12 +1083,17 @@ exec "$(cat "$server")" "${@:2}"
         fs::rename(worker.join("target"), &renamed).unwrap();
         assert!(dead.revalidate(&renamed).unwrap());
         drop(dead);
+        fs::rename(&renamed, worker.join("target")).unwrap();
+        // One file on another volume is not a renumbered one, on any host.
+        record.target_dev += 1;
+        write_record(&path, &record).unwrap();
+        assert!(for_retirement(&root, &worker).is_err());
+        record.target_dev -= 1;
         // A macOS restart renumbers the volume; elsewhere it is another disk.
         for dev in [&mut record.worktree_dev, &mut record.target_dev, &mut record.lease_dev] {
             *dev += 1;
         }
         write_record(&path, &record).unwrap();
-        fs::rename(&renamed, worker.join("target")).unwrap();
         assert_eq!(for_retirement(&root, &worker).is_ok(), cfg!(target_os = "macos"));
         for dev in [&mut record.worktree_dev, &mut record.target_dev, &mut record.lease_dev] {
             *dev -= 1;

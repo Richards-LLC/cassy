@@ -60,7 +60,9 @@ reason, owning project and path.
 
 On macOS, `cas factory gc deep-reclaim --target <absolute-path>` reclaims a named
 target. Run it in a terminal, in the project that owns the target. Repeat
-`--target` to reclaim several after one confirmation.
+`--target` to reclaim several after one confirmation. Automatic cleanup keeps every
+slot while macOS denies access to any open file of a process you own, because that
+file could be in a slot. Use this command then.
 
 Eligible paths are exact, non-symlink `target/` children of the repository root
 or a known factory worktree, plus the configured project's exact

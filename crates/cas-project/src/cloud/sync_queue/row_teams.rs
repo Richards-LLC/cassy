@@ -13,6 +13,7 @@ pub(super) fn record_row_team(
     entity_type: EntityType,
     entity_id: &str,
     team_id: &str,
+    queued_at: Option<&str>,
 ) -> Result<(), CasError> {
     let owned = matches!(
         entity_type,
@@ -20,8 +21,9 @@ pub(super) fn record_row_team(
     );
     if owned && !team_id.is_empty() {
         conn.execute(
-            "INSERT OR IGNORE INTO sync_row_teams (entity_type, entity_id, team_id) VALUES (?1, ?2, ?3)",
-            params![entity_type.as_str(), entity_id, team_id],
+            "INSERT INTO sync_row_teams (entity_type, entity_id, team_id, queued_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT DO UPDATE SET queued_at = COALESCE(excluded.queued_at, queued_at)",
+            params![entity_type.as_str(), entity_id, team_id, queued_at],
         )?;
     }
     Ok(())
@@ -103,6 +105,6 @@ impl SyncQueue {
         entity_id: &str,
         team_id: &str,
     ) -> Result<(), CasError> {
-        record_row_team(&self.conn.lock().unwrap(), entity_type, entity_id, team_id)
+        record_row_team(&self.conn.lock().unwrap(), entity_type, entity_id, team_id, None)
     }
 }

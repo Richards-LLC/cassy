@@ -133,11 +133,14 @@ fn eligibility(
         return "other_team_preserved";
     }
     let queued: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sync_queue WHERE entity_type=?1 AND entity_id=?2 AND team_id=?3)", rusqlite::params![row.entity_type.as_str(),row.entity_id,team],|r|r.get(0)).unwrap_or(true);
-    // Every edit of a row the team holds is queued for the team, so this
-    // snapshot can only be as new as the team's copy, or older.
+    // The team was already sent this snapshot or a newer edit of the row.
     let queued = queued
-        || super::row_teams::holding_teams(conn, row.entity_type, &row.entity_id)
-            .map_or(true, |teams| teams.contains(team));
+        || conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_row_teams WHERE entity_type = ?1 AND entity_id = ?2
+             AND team_id = ?3 AND queued_at >= ?4)",
+            rusqlite::params![row.entity_type.as_str(), row.entity_id, team, row.created_at.to_rfc3339()],
+            |found| found.get(0),
+        ).unwrap_or(false);
     if queued {
         "existing_team_intent_preserved"
     } else {

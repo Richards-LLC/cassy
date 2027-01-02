@@ -334,6 +334,11 @@ async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
     };
     let shared = save_memory("shared", false).await;
     save_memory("private under a team", true).await;
+    let withdrawn = save_memory("made private before the push", false).await;
+    let memories = live.open_store().unwrap();
+    memories.update(&crate::types::Entry {
+        share: Some(cas_types::ShareScope::Private), ..memories.get(&withdrawn).unwrap()
+    }).unwrap();
     daemon.trigger_cloud_sync().await.unwrap();
     let to = |team: &str, rows: &[(&str, &str)]| {
         let route = format!("/api/teams/{team}/sync/push");

@@ -14,6 +14,7 @@ pub(super) fn upsert_queue_row(
     team_id: &str,
     project_id: Option<&str>,
 ) -> Result<(), CasError> {
+    let now = Utc::now().to_rfc3339();
     conn.execute(
         r#"
         INSERT INTO sync_queue
@@ -35,11 +36,11 @@ pub(super) fn upsert_queue_row(
             payload,
             team_id,
             project_id,
-            Utc::now().to_rfc3339(),
+            now,
         ],
     )?;
     if operation == SyncOperation::Upsert {
-        record_row_team(conn, entity_type, entity_id, team_id)?;
+        record_row_team(conn, entity_type, entity_id, team_id, Some(&now))?;
     }
     Ok(())
 }
@@ -521,7 +522,17 @@ impl SyncQueue {
             Some(team) => Self::upload_teams_on(
                 conn, entity_type, entity_id, team.row_team.as_deref(), team.active.as_deref(),
             )?,
-            None => Vec::new(),
+            None => {
+                // What no team may see any more is not sent to one either.
+                if operation == SyncOperation::Upsert {
+                    conn.execute(
+                        "DELETE FROM sync_queue WHERE entity_type = ?1 AND entity_id = ?2
+                         AND operation = 'upsert' AND COALESCE(team_id, '') <> ''",
+                        params![entity_type.as_str(), entity_id],
+                    )?;
+                }
+                Vec::new()
+            }
         };
         let personal = personal.then_some(("", None));
         for (team_id, project_id) in personal.into_iter().chain(teams.iter().map(|team| (team.as_str(), team_project))) {

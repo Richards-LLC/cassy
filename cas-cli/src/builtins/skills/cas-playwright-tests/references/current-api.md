@@ -52,6 +52,14 @@ Declare { lock: 'shared-fixture' } only for deliberately shared resources that c
 
 Description-only skip/fixme/fail/slow overloads are additions; boolean and callback conditions remain. Skip policy is separate from API compatibility. Check useDefineForClassFields constructor initialization, RFC 6265 cookie behavior, appended request params and globally empty sharded selections where the project uses them. An empty shard is valid if other shards execute required tests; a globally empty required suite is not.
 
+In 1.66:
+
+- retries also accepts per-error rules; policy stays retries: 0.
+- Leave locateOnlyVisible off: it changes what strictness, counts and nth() see. Use .visible() on the one locator that needs it.
+- locator.waitForFunction() now awaits an async predicate, so one that resolves false keeps waiting.
+- ARIA snapshots add `[required]`; review each changed expectation instead of bulk-updating.
+- A project can own its webServer, which starts only when that project is selected.
+
 After upgrading, generate init-agents and init-skills for the project's harness in scratch, inspect the diff and retain this policy layer. Do not commit an upstream healer that edits assertions or hides product bugs.
 
-Sources: [release notes](https://playwright.dev/docs/release-notes), [test locks](https://playwright.dev/docs/test-parallel#test-locks), [reporters](https://playwright.dev/docs/test-reporters), [agents](https://playwright.dev/docs/test-agents), [clock](https://playwright.dev/docs/clock), [tagged types](https://github.com/microsoft/playwright/blob/v1.65.0/packages/playwright/types/test.d.ts).
+Sources: [release notes](https://playwright.dev/docs/release-notes), [test locks](https://playwright.dev/docs/test-parallel#test-locks), [reporters](https://playwright.dev/docs/test-reporters), [agents](https://playwright.dev/docs/test-agents), [clock](https://playwright.dev/docs/clock), [tagged types](https://github.com/microsoft/playwright/blob/v1.66.1/packages/playwright/types/test.d.ts).

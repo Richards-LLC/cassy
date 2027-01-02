@@ -384,16 +384,15 @@ pub(super) fn execute_project_adopt_aliases(cli: &Cli, cas_root: &Path) -> anyho
         )?;
         if let Some(team_id) = team_id.as_deref()
             && eligible_for_team_task(&persisted)
+            && let Some(team_id) = queue.task_upload_team(&persisted.id, team_id)?
         {
-            for team_id in queue.task_upload_teams(&persisted.id, team_id)? {
-                queue.enqueue_for_team(
-                    crate::cloud::EntityType::Task,
-                    &persisted.id,
-                    crate::cloud::SyncOperation::Upsert,
-                    Some(&payload),
-                    &team_id,
-                )?;
-            }
+            queue.enqueue_for_team(
+                crate::cloud::EntityType::Task,
+                &persisted.id,
+                crate::cloud::SyncOperation::Upsert,
+                Some(&payload),
+                &team_id,
+            )?;
         }
         rewritten += 1;
         enqueued += 1;

@@ -306,8 +306,8 @@ pub(crate) enum QueuedWrite {
     Delete { personal: bool, team: Option<TeamTarget>, team_project: Option<String> },
 }
 
-/// Names the teams a write may go to. The queue resolves them with
-/// [`super::SyncQueue::upload_teams_on`].
+/// Names the teams a write may go to. The queue picks one with
+/// [`super::SyncQueue::upload_team_on`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TeamTarget {
     pub active: Option<Arc<str>>,

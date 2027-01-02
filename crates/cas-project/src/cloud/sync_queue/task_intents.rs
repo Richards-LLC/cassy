@@ -13,7 +13,7 @@ use crate::cloud::sync_queue::queue_ops::{
     keep_revision_conflict, remove_legacy_team_upsert_row, take_legacy_revision_conflict,
     upsert_queue_row,
 };
-use crate::cloud::sync_queue::row_teams::{forget_row_teams, holding_teams};
+use crate::cloud::sync_queue::row_teams::{RowTeam, forget_row_teams};
 use crate::cloud::sync_queue::{EntityType, SyncOperation, SyncQueue};
 use crate::error::CasError;
 
@@ -824,18 +824,14 @@ impl SyncQueue {
             });
         }
         let current_project_id = canonical.current_project_id.as_deref();
-        let holders = holding_teams(&tx, EntityType::Task, &intent.entity_id)?;
-        let previous_teams: Vec<String> = if holders.is_empty() {
-            intent.previous_team_id.iter().cloned().collect()
-        } else {
-            holders.into_iter().collect()
+        let owner = |active: Option<&str>| {
+            Self::upload_team_on(&tx, EntityType::Task, &intent.entity_id, None, active)
         };
-        let current_teams = if project_task {
-            Self::upload_teams_on(
-                &tx, EntityType::Task, &intent.entity_id, None, canonical.current_team_id.as_deref(),
-            )?
+        let previous = owner(intent.previous_team_id.as_deref())?;
+        let current = if project_task {
+            owner(canonical.current_team_id.as_deref())?
         } else {
-            Vec::new()
+            RowTeam::Unowned
         };
         let previous_project_id = intent.previous_project_id.as_deref();
         if !authored_here {
@@ -848,7 +844,7 @@ impl SyncQueue {
             if let (Some(local), Some(project_id)) = (local_project.as_deref(), previous_project_id)
                 && crate::cloud::project_ids_match(project_id, local)
             {
-                for team_id in &previous_teams {
+                if let Some(team_id) = previous.team() {
                     upsert_queue_row(
                         &tx,
                         EntityType::Task,
@@ -877,11 +873,11 @@ impl SyncQueue {
 
         // Only a task that left its team or its project is deleted there. A
         // project that switched or lost its team still owes the edit to the
-        // teams that hold the task (GH #3000).
+        // team that owns the task (GH #3000).
         if authored_here {
             let left_project = previous_project_id != current_project_id;
             if !project_task || left_project {
-                for team_id in &previous_teams {
+                if let Some(team_id) = previous.team() {
                     remove_legacy_team_upsert_row(&tx, EntityType::Task, &intent.entity_id, team_id)?;
                     upsert_queue_row(
                         &tx,
@@ -897,7 +893,10 @@ impl SyncQueue {
             if !project_task {
                 forget_row_teams(&tx, EntityType::Task, &intent.entity_id)?;
             }
-            for team_id in &current_teams {
+            if current == RowTeam::Held {
+                Self::journal_held_write(&tx, EntityType::Task, &intent.entity_id, Some(&payload))?;
+            }
+            if let Some(team_id) = current.team() {
                 let legacy_conflict = match current_project_id {
                     Some(_) => take_legacy_revision_conflict(
                         &tx, EntityType::Task, &intent.entity_id, team_id,
@@ -931,15 +930,16 @@ impl SyncQueue {
             INSERT INTO task_sync_routes (entity_id, team_id, project_id, updated_at)
             VALUES (?1, ?2, ?3, ?4)
             ON CONFLICT(entity_id) DO UPDATE SET
-                team_id = excluded.team_id,
+                team_id = IIF(?5, team_id, excluded.team_id),
                 project_id = excluded.project_id,
                 updated_at = excluded.updated_at
             "#,
             params![
                 intent.entity_id,
-                current_teams.first(),
+                current.team(),
                 current_project_id,
                 Utc::now().to_rfc3339(),
+                current == RowTeam::Held,
             ],
         )?;
         resolve_blocked_task_sync_intents(&tx, intent, revision)?;

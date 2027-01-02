@@ -60,6 +60,7 @@ pub use types::{
     SyncOperation,
 };
 pub(crate) use types::{QueuedWrite, TeamTarget};
+pub use row_teams::TEAM_OWNERSHIP_HELD;
 pub use unauthored::{PULLED_WITHOUT_ORIGIN, UNAUTHORED_PULL_STATEMENTS};
 
 /// Persistent sync queue backed by SQLite
@@ -202,6 +203,7 @@ impl SyncQueue {
         // explicit legacy column list.
         self.migrate_row_outcomes(&conn)?;
         self.migrate_auto_rearm_count(&conn)?;
+        self.start_row_team_record(&conn)?;
 
         Ok(())
     }

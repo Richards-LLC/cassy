@@ -788,6 +788,12 @@ impl CloudSyncer {
         };
         let incoming_is_owner = wire_is_owner || project_ids_match(origin, project_id);
         if self.park_task_id_clash(store, &raw, &remote, project_id)? {
+            self.record_pulled_row_team(
+                EntityType::Task, &remote.id, remote.created_at, &UpsertResult::Skipped(PULL_ID_COLLISION), result,
+            );
+            return Ok(());
+        }
+        if self.held_for_another_team(EntityType::Task, &remote.id, &raw, result)? {
             return Ok(());
         }
         let previous_status = local_task(store, &remote.id)?.map(|task| task.status);
@@ -827,6 +833,7 @@ impl CloudSyncer {
             result.record_local_conflict();
             return Ok(());
         }
+        self.record_pulled_row_team(EntityType::Task, &remote.id, remote.created_at, &outcome, result);
         result.pulled_tasks += 1;
         let to = store.get(&remote.id).map_or(remote.status, |task| task.status);
         if let Some(from) = previous_status.filter(|from| *from != to) {

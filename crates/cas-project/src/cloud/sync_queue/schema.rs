@@ -74,13 +74,15 @@ CREATE TABLE IF NOT EXISTS task_sync_routes (
     updated_at TEXT NOT NULL
 );
 
--- Each team a memory, task, rule or skill was queued for (last at queued_at)
--- or pulled from.
+-- The team a row was queued for (last at queued_at) or pulled from. `collides`
+-- marks a team that holds a different row under the id. The `store` rows name
+-- the teams this store had used when it began this record, at queued_at.
 CREATE TABLE IF NOT EXISTS sync_row_teams (
     entity_type TEXT NOT NULL,
     entity_id TEXT NOT NULL,
     team_id TEXT NOT NULL,
     queued_at TEXT,
+    collides INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (entity_type, entity_id, team_id)
 ) WITHOUT ROWID;
 

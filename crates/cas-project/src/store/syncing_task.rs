@@ -384,16 +384,15 @@ impl SyncingTaskStore {
 
     /// A delete fans out to every configured queue, whatever the row's
     /// eligibility; see the `share_policy` module docs.
-    fn queued_delete(&self, team_project: Option<String>) -> QueuedWrite {
-        QueuedWrite::Delete { personal: !self.team_only, team: Some(self.team_target()), team_project }
+    fn queued_delete(&self, row_team: Option<String>, team_project: Option<String>) -> QueuedWrite {
+        let team = Some(TeamTarget { active: self.team_id.clone(), row_team });
+        QueuedWrite::Delete { personal: !self.team_only, team, team_project }
     }
 
-    fn team_target(&self) -> TeamTarget {
-        TeamTarget { active: self.team_id.clone(), row_team: None }
-    }
-
-    fn link_delete(&self, dep: &Dependency) -> Push {
-        (EntityType::TaskDependency, dependency_entity_id(dep), self.queued_delete(None))
+    /// `from_team` is the team of the link's first task when this write also
+    /// removes that task.
+    fn link_delete(&self, dep: &Dependency, from_team: Option<String>) -> Push {
+        (EntityType::TaskDependency, dependency_entity_id(dep), self.queued_delete(from_team, None))
     }
 
     /// [`Self::with_pushes`] for removing a task's links to `to_id`, of one
@@ -405,7 +404,7 @@ impl SyncingTaskStore {
                 .iter()
                 .filter(|dep| dep.from_id == from_id && dep.to_id == to_id)
                 .filter(|dep| dep_type.is_none_or(|kind| kind == dep.dep_type))
-                .map(|dep| this.link_delete(dep))
+                .map(|dep| this.link_delete(dep, None))
                 .collect())
         })
     }
@@ -439,7 +438,7 @@ impl SyncingTaskStore {
             QueuedWrite::Upsert {
                 payload,
                 personal: !self.team_only || from_task.scope == Scope::Global,
-                team: eligible_for_team_task(from_task).then(|| self.team_target()),
+                team: eligible_for_team_task(from_task).then(|| TeamTarget { active: self.team_id.clone(), row_team: from_task.team_id.clone() }),
             },
         )))
     }
@@ -755,8 +754,10 @@ impl TaskStore for SyncingTaskStore {
                 return Ok(Vec::new());
             }
             let links = SqliteTaskStore::stored_links(tx, id)?;
-            Ok(std::iter::once((EntityType::Task, id.to_string(), this.queued_delete(project)))
-                .chain(links.iter().map(|dep| this.link_delete(dep)))
+            Ok(std::iter::once((EntityType::Task, id.to_string(), this.queued_delete(task.team_id.clone(), project)))
+                .chain(links.iter().map(|dep| {
+                    this.link_delete(dep, task.team_id.clone().filter(|_| dep.from_id == id))
+                }))
                 .collect())
         })?
         .delete(id)
@@ -815,7 +816,7 @@ impl TaskStore for SyncingTaskStore {
                 old.from_id == link.from_id && old.to_id == link.to_id && old.dep_type != link.dep_type
             });
             let saved = this.link_upsert(tx, &link, &from_task)?;
-            Ok(replaced.map(|old| this.link_delete(&old)).into_iter().chain(saved).collect())
+            Ok(replaced.map(|old| this.link_delete(&old, None)).into_iter().chain(saved).collect())
         })?
         .add_dependency(dep)
     }

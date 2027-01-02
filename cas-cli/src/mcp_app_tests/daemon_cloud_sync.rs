@@ -204,7 +204,8 @@ async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
                 }
                 for row in rows {
                     let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
-                    log.lock().unwrap().push((route.clone(), text(&body["project_canonical_id"]), text(&row["id"]), text(&row["title"])));
+                    let shown = text(&row[if kind == "rules" { "content" } else { "title" }]);
+                    log.lock().unwrap().push((route.clone(), text(&body["project_canonical_id"]), text(&row["id"]), shown));
                 }
                 synced.insert(kind.into(), rows.len().into());
             }
@@ -223,13 +224,22 @@ async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
     let origin_project = Some(PROJECT.to_string());
     let task = Task { origin_project: origin_project.clone(), ..Task::new("cas-pulled".into(), "from cloud".into()) };
     let rule = crate::types::Rule { origin_project, ..crate::types::Rule::new("rule-pulled".into(), "r".into()) };
+    // Team B made its own, older rules under ids that are in use here.
+    let team_b_rules = ["rule-after", "rule-clash"].map(|id| {
+        let mut row = serde_json::to_value(crate::types::Rule { id: id.into(), content: "team B's own".into(), ..rule.clone() }).unwrap();
+        row["created"] = "2026-01-01T00:00:00Z".into();
+        row["updated_at"] = "2026-01-01T00:00:00Z".into();
+        row
+    });
     Mock::given(method("GET"))
         .respond_with(move |request: &wiremock::Request| {
             let team_a = request.url.path() == format!("/api/teams/{TEAM}/sync/pull");
+            let team_b = request.url.path() == format!("/api/teams/{TEAM_B}/sync/pull");
             let rows = |row: serde_json::Value| if team_a { vec![row] } else { Vec::new() };
+            let rules = if team_b { team_b_rules.to_vec() } else { rows(serde_json::to_value(&rule).unwrap()) };
             ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "entries": [], "tasks": rows(serde_json::to_value(&task).unwrap()),
-                "rules": rows(serde_json::to_value(&rule).unwrap()), "skills": [], "task_dependencies": [],
+                "rules": rules, "skills": [], "task_dependencies": [],
                 "events": [], "next_cursor": null, "pulled_at": "2027-01-02T12:00:00Z",
             }))
         })
@@ -303,13 +313,18 @@ async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
     let other_queue = SyncQueue::open(&other_root).unwrap();
     assert_eq!(waiting(&other_queue), [row("cas-other-1", false), row("cas-other-2", false)]);
 
-    // Rows an older build queued without a project: one older than the routed
-    // row, and one newer whose routed row had used up its retries.
+    // Rows an older build queued without a project, or a record of their team:
+    // one older than the routed row, and one newer whose routed row had used up
+    // its retries. Each also has an older personal copy.
     for (id, queued_at, retries) in [("cas-after", "2026-01-01T00:00:00+00:00", 0), ("cas-before", "2099-01-01T00:00:00+00:00", 5)] {
         let mut legacy = serde_json::to_value(live.open_task_store().unwrap().get(id).unwrap()).unwrap();
         legacy["title"] = "legacy".into();
         queue.enqueue_for_team(EntityType::Task, id, SyncOperation::Upsert, Some(&legacy.to_string()), TEAM).unwrap();
+        legacy["title"] = "stale".into();
+        queue.enqueue(EntityType::Task, id, SyncOperation::Upsert, Some(&legacy.to_string())).unwrap();
         let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        db.execute("UPDATE sync_queue SET created_at = '2025-12-01T00:00:00+00:00' WHERE entity_id = ?1 AND team_id = ''", [id]).unwrap();
+        db.execute("DELETE FROM sync_row_teams WHERE entity_id = ?1", [id]).unwrap();
         db.execute("UPDATE sync_queue SET retry_count = ?2 WHERE entity_id = ?1 AND project_id IS NOT NULL", rusqlite::params![id, retries]).unwrap();
         db.execute("UPDATE sync_queue SET created_at = ?2 WHERE entity_id = ?1 AND project_id IS NULL", [id, queued_at]).unwrap();
     }
@@ -318,10 +333,15 @@ async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
     let team = format!("/api/teams/{TEAM}/sync/push");
     let expected = [
         ("cas-after", "saved"), ("cas-before", "legacy"), ("cas-no-team", "saved"),
-        ("mem-after", ""), ("rule-after", ""), ("skill-after", ""),
+        ("mem-after", ""), ("rule-after", "r"), ("skill-after", ""),
     ].map(|(id, title)| (team.clone(), PROJECT.to_string(), id.to_string(), title.to_string()));
     assert_eq!(sent(), expected);
     assert!(queue.pending_for_team(TEAM, 100, i32::MAX).unwrap().is_empty());
+    daemon.trigger_cloud_sync().await.unwrap();
+    assert_eq!(sent(), [], "a second push sends no older personal copy");
+    for id in ["cas-after", "cas-before"] {
+        assert!(waiting(&queue).contains(&row(id, false)), "{id}: an unsent personal edit is kept");
+    }
 
     let save_memory = async |title: &str, personal: bool| {
         let request = RememberRequest {
@@ -349,9 +369,9 @@ async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
     };
     assert_eq!(sent(), to(TEAM, &[(&shared, "shared")]));
 
-    let held = [
-        ("cas-after", "saved"), ("cas-pulled", "from cloud"), ("mem-after", ""), ("rule-after", ""),
-        ("rule-pulled", ""), ("skill-after", ""), (shared.as_str(), "shared"),
+    let held = |text: &'static str| vec![
+        ("cas-after", "saved"), ("cas-pulled", "from cloud"), ("mem-after", ""), ("rule-after", text),
+        ("rule-pulled", text), ("skill-after", ""), (shared.as_str(), "shared"),
     ];
     let edit_held = async |text: &str| {
         for id in ["cas-after", "cas-pulled"] {
@@ -386,19 +406,60 @@ async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
     assert_eq!(sent(), []);
     link(Some(TEAM));
     daemon.trigger_cloud_sync().await.unwrap();
-    assert_eq!(sent(), to(TEAM, &held));
+    assert_eq!(sent(), to(TEAM, &held("edited without a team")));
+
+    // Rows from before this build recorded teams: a teammate's task, which
+    // names team A, and a rule that names none.
+    let origin_project = Some(PROJECT.to_string());
+    let plain_rule = |id: &str| crate::types::Rule {
+        origin_project: origin_project.clone(), ..crate::types::Rule::new(id.into(), "before".into())
+    };
+    crate::store::open_task_store_local(&root).unwrap().add(&Task {
+        team_id: Some(TEAM.into()), origin_project: origin_project.clone(),
+        ..Task::new("cas-teammate".into(), "teammate".into())
+    }).unwrap();
+    crate::store::open_rule_store_local(&root).unwrap().add(&plain_rule("rule-old")).unwrap();
+    rusqlite::Connection::open(root.join("cas.db")).unwrap()
+        .execute("DELETE FROM sync_row_teams WHERE entity_type = 'store'", []).unwrap();
+    queue.init().unwrap();
+    crate::store::open_rule_store_local(&root).unwrap().add(&plain_rule("rule-clash")).unwrap();
+    let edit_rule = |id: &str, text: &str| {
+        let rules = live.open_rule_store().unwrap();
+        rules.update(&crate::types::Rule { content: text.into(), ..rules.get(id).unwrap() }).unwrap();
+    };
 
     // Team B never gets team A's rows, whenever they are edited.
     link(None);
     edit_held("edited before team B").await;
     link(Some(TEAM_B));
     edit_held("edited under team B").await;
+    live.open_task_store().unwrap().append_note("cas-teammate", "first edited under team B").unwrap();
+    edit_rule("rule-old", "first edited under team B");
     save(&live, "cas-b");
+    let for_team_a = || serde_json::to_value(queue.pending_for_team(TEAM, 100, i32::MAX).unwrap()).unwrap();
+    let before = for_team_a();
     daemon.trigger_cloud_sync().await.unwrap();
     daemon.trigger_cloud_sync().await.unwrap();
     assert_eq!(sent(), to(TEAM_B, &[("cas-b", "saved")]));
+    assert_eq!(for_team_a(), before, "a sync with team B leaves what team A is owed");
+    let rules = live.open_rule_store().unwrap();
+    assert_eq!(rules.get("rule-after").unwrap().content, "edited under team B");
+
+    // Nobody owns this rule and team B has another under its id: it is held.
+    assert_eq!(rules.get("rule-clash").unwrap().content, "before");
+    edit_rule("rule-clash", "edited after the clash");
+    daemon.trigger_cloud_sync().await.unwrap();
+    assert_eq!(sent(), []);
+    let conflicts = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
+        "SELECT COUNT(*) FROM sync_conflicts WHERE entity_id = 'rule-clash' AND strategy = 'team_ownership_held'
+         AND discarded_row_json LIKE '%edited after the clash%'", [], |row| row.get::<_, i64>(0),
+    ).unwrap();
+    assert_eq!(conflicts, 1);
+
     link(Some(TEAM));
     daemon.trigger_cloud_sync().await.unwrap();
     daemon.trigger_cloud_sync().await.unwrap();
-    assert_eq!(sent(), to(TEAM, &held));
+    let mut owed = held("edited under team B");
+    owed.extend([("cas-teammate", "teammate"), ("rule-old", "first edited under team B")]);
+    assert_eq!(sent(), to(TEAM, &owed));
 }

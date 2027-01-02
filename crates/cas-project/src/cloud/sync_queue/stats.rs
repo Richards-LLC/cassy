@@ -214,7 +214,37 @@ impl SyncQueue {
         // conflict, not new evidence (cas-258e: 22 GB of identical rows).
         // Lifecycle guards and id clashes have a latest-state consumer: A -> B -> A must
         // publish A again, while A -> A is still a duplicate.
-        let conn = self.conn.lock().unwrap();
+        Self::record_conflict_on(
+            &self.conn.lock().unwrap(), entity_type, entity_id, discarded_row_json, winner_side, strategy,
+            local_revision, remote_revision,
+        )
+    }
+
+    /// Keep a write that no team may get, as `cas cloud conflicts` shows it.
+    pub(super) fn journal_held_write(
+        conn: &Connection,
+        entity_type: EntityType,
+        entity_id: &str,
+        payload: Option<&str>,
+    ) -> Result<(), CasError> {
+        let delete = serde_json::json!({ "id": entity_id, "operation": "delete" }).to_string();
+        Self::record_conflict_on(
+            conn, entity_type.as_str(), entity_id, payload.unwrap_or(&delete), "local",
+            super::TEAM_OWNERSHIP_HELD, None, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_conflict_on(
+        conn: &Connection,
+        entity_type: &str,
+        entity_id: &str,
+        discarded_row_json: &str,
+        winner_side: &str,
+        strategy: &str,
+        local_revision: Option<i64>,
+        remote_revision: Option<i64>,
+    ) -> Result<(), CasError> {
         let digest: [u8; 32] = Sha256::digest(discarded_row_json.as_bytes()).into();
         conn.execute(
             "INSERT INTO sync_conflicts (entity_type, entity_id, discarded_row_json, winner_side, strategy, resolved_at, local_revision, remote_revision)
@@ -230,7 +260,7 @@ impl SyncQueue {
             rusqlite::params![entity_type, entity_id, discarded_row_json, winner_side, strategy, Utc::now().to_rfc3339(), local_revision, remote_revision, digest.as_slice()],
         )?;
         if conn.changes() > 0 {
-            trim_entity_conflicts(&conn, entity_type, entity_id)?;
+            trim_entity_conflicts(conn, entity_type, entity_id)?;
         }
         Ok(())
     }

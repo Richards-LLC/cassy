@@ -155,12 +155,8 @@ impl SyncQueue {
                 refusal = Some("dependency_endpoint_deleted".into());
             } else if moved {
                 refusal = Some("dependency_endpoint_moved".into());
-            }
-        }
-        for task in missing {
-            if let Some(team) = team
-                && !Self::upload_teams_on(&tx, EntityType::Task, &task.id, None, Some(team))?
-                    .iter().any(|holder| holder == team)
+            } else if let Some(team) = team
+                && !Self::upload_team_on(&tx, EntityType::Task, &task.id, None, Some(team))?.is(team)
             {
                 refusal = Some("dependency_endpoint_foreign".into());
             }

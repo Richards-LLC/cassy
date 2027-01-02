@@ -121,14 +121,12 @@ fn eligibility(
             return "unshared_or_foreign_local_row";
         }
     }
-    let row_team = value.get("team_id").and_then(|v| v.as_str());
-    let uploads_here = |kind, id: &str, row_team| {
-        super::SyncQueue::upload_teams_on(conn, kind, id, row_team, Some(team))
-            .is_ok_and(|teams| teams.iter().any(|holder| holder == team))
+    let uploads_here = |kind, id: &str| {
+        super::SyncQueue::upload_team_on(conn, kind, id, None, Some(team)).is_ok_and(|target| target.is(team))
     };
     let endpoints = ["from_id", "to_id"].map(|end| value.get(end).and_then(|v| v.as_str()));
-    if !uploads_here(row.entity_type, &row.entity_id, row_team)
-        || !endpoints.into_iter().flatten().all(|id| uploads_here(EntityType::Task, id, None))
+    if !uploads_here(row.entity_type, &row.entity_id)
+        || !endpoints.into_iter().flatten().all(|id| uploads_here(EntityType::Task, id))
     {
         return "other_team_preserved";
     }

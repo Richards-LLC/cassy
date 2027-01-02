@@ -189,6 +189,7 @@ impl CloudSyncer {
             self.queue.migrate_personal_to_team(team_id, &project_id, true)?;
         }
         self.queue.fold_unrouted_team_upserts(team_id, &self.personal_push_project_id()?)?;
+        self.queue.settle_waiting_team_rows(team_id, self.config.max_retries)?;
 
         // Fetch (but do NOT delete) pending team items so we can
         // mark_failed / mark_synced per item after the HTTP call completes.

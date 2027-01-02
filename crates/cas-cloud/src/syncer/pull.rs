@@ -471,19 +471,44 @@ impl CloudSyncer {
         }
     }
 
-    /// A later edit of this row goes back to the team it was pulled from, also
-    /// after the project switches teams (GH #3000).
+    /// Whether another team owns this row, so that this pull leaves it and its
+    /// queued edits alone and keeps the incoming copy in `cas cloud conflicts`
+    /// (GH #3000).
+    fn held_for_another_team(
+        &self,
+        entity: EntityType,
+        id: &str,
+        incoming: &impl serde::Serialize,
+        result: &mut SyncResult,
+    ) -> Result<bool, CasError> {
+        let Some(team) = self.pulled_team() else { return Ok(false) };
+        if !self.queue.owned_by_another_team(entity, id, &team)? {
+            return Ok(false);
+        }
+        self.queue.record_conflict(
+            entity.as_str(), id, &serde_json::to_string(incoming)?, "local",
+            crate::sync_queue::TEAM_OWNERSHIP_HELD, None, None,
+        )?;
+        result.record_local_conflict();
+        Ok(true)
+    }
+
+    /// The pulled team owns a row whose copy was saved here. A skipped copy
+    /// proves nothing, and a different row under the same id is a collision.
     fn record_pulled_row_team(
         &self,
         entity: EntityType,
         id: &str,
-        outcome: &Result<UpsertResult, CasError>,
+        created: DateTime<Utc>,
+        outcome: &UpsertResult,
         result: &mut SyncResult,
     ) {
-        if outcome.is_ok()
-            && let Some(team) = self.pulled_team()
-            && let Err(error) = self.queue.record_pulled_row_team(entity, id, &team)
-        {
+        let Some(team) = self.pulled_team() else { return };
+        let recorded = match outcome {
+            UpsertResult::Skipped(_) => self.queue.record_row_collision(entity, id, &team, created),
+            _ => self.queue.record_pulled_row_team(entity, id, &team),
+        };
+        if let Err(error) = recorded {
             result.errors.push(unsaved_row_error(row_kind(entity), id, &error));
         }
     }
@@ -508,7 +533,6 @@ impl CloudSyncer {
         read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
         result: &mut SyncResult,
     ) {
-        self.record_pulled_row_team(entity, id, outcome, result);
         let settlement = match outcome {
             Ok(UpsertResult::Created | UpsertResult::Updated) => true,
             Ok(UpsertResult::Skipped(_)) => can_reconcile_skip,
@@ -1185,13 +1209,21 @@ impl CloudSyncer {
             Err(e) => return result.errors.push(e),
         };
         let id = rule.id.clone();
+        let created = rule.created;
+        match self.held_for_another_team(EntityType::Rule, &id, &rule, result) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(e) => return result.errors.push(unsaved_row_error("Rule", &id, &e)),
+        }
         let ours = is_ours(row_origin, current_project_id);
         let saving = self.saving(
             store, EntityType::Rule, revision, row_origin, ours, Utc::now(),
             |db, step| store.with_commit_step(db, step),
         );
         let applied = self.upsert_rule_with_strategy(&saving, rule, row_origin, strategy);
-        self.record_pulled_row_team(EntityType::Rule, &id, &applied, result);
+        if let Ok(outcome) = &applied {
+            self.record_pulled_row_team(EntityType::Rule, &id, created, outcome, result);
+        }
         match applied {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_rules += 1;
@@ -1227,6 +1259,12 @@ impl CloudSyncer {
             Err(e) => return result.errors.push(e),
         };
         let id = skill.id.clone();
+        let created = skill.created_at;
+        match self.held_for_another_team(EntityType::Skill, &id, &skill, result) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(e) => return result.errors.push(unsaved_row_error("Skill", &id, &e)),
+        }
         let ours = is_ours(row_origin, current_project_id);
         let saving = self.saving(
             store, EntityType::Skill, revision, row_origin, ours, Utc::now(),
@@ -1235,7 +1273,9 @@ impl CloudSyncer {
         let applied = self.upsert_skill_with_strategy(
             &saving, skill, row_origin, strategy.unwrap_or_default(),
         );
-        self.record_pulled_row_team(EntityType::Skill, &id, &applied, result);
+        if let Ok(outcome) = &applied {
+            self.record_pulled_row_team(EntityType::Skill, &id, created, outcome, result);
+        }
         match applied {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_skills += 1;
@@ -1987,6 +2027,12 @@ impl CloudSyncer {
             }
         };
         let remote_entry_id = remote_entry.id.clone();
+        let created = remote_entry.created;
+        match self.held_for_another_team(EntityType::Entry, &remote_entry_id, &remote_entry, result) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(e) => return result.errors.push(unsaved_row_error("Entry", &wire_id, &e)),
+        }
         let ours = is_ours(row_origin.as_deref(), current_project_id);
         // Its revision is settled below, for a skipped row too. Cloud does not
         // have a memory under its recovery ID yet, so that upload stays.
@@ -2002,6 +2048,13 @@ impl CloudSyncer {
             row_origin.as_deref(),
             &mut result.memory_fold_conflicts,
         );
+        if let Ok(outcome) = &entry_outcome {
+            self.record_pulled_row_team(EntityType::Entry, &remote_entry_id, created, outcome, result);
+            if remote_entry_id != wire_id {
+                let contested = UpsertResult::Skipped("entry_id_collision_rekey");
+                self.record_pulled_row_team(EntityType::Entry, &wire_id, created, &contested, result);
+            }
+        }
         if entry_revision_id.as_deref() == Some(remote_entry_id.as_str()) {
             self.settle_pulled_revision(
                 EntityType::Entry, &remote_entry_id, entry_revision, &entry_outcome,

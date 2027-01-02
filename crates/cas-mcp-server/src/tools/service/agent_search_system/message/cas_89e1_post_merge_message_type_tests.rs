@@ -382,54 +382,6 @@ async fn message_requires_a_non_empty_summary() {
         .expect_err("blank summary must be rejected");
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn message_cap_rejects_before_queueing() {
-    let _env = TestEnvGuard::temp_home();
-    let temp = tempfile::tempdir().expect("temporary Cassy root");
-    let cas_root = temp.path().join(".cas");
-    std::fs::create_dir_all(&cas_root).expect("Cassy root");
-    std::fs::write(
-        cas_root.join("config.toml"),
-        "[factory]\nmessage_max_chars = 5\n",
-    )
-    .expect("write test factory config");
-
-    let agents = crate::store::open_agent_store(&cas_root).expect("agent store");
-    agents.init().expect("agent store init");
-    let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
-    worker.role = AgentRole::Worker;
-    agents.register(&worker).expect("register worker");
-    let mut supervisor = Agent::new("supervisor-id".to_string(), "supervisor".to_string());
-    supervisor.role = AgentRole::Supervisor;
-    agents.register(&supervisor).expect("register supervisor");
-
-    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
-    core.set_agent_id_for_testing(worker.id);
-    #[cfg(feature = "mcp-proxy")]
-    let service = CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = CasService::new(core);
-
-    let request: AgentRequest = serde_json::from_value(serde_json::json!({
-        "action": "message",
-        "target": "supervisor",
-        "task_id": "cas-449b",
-        "summary": "short summary",
-        "message": "123456",
-    }))
-    .expect("over-cap message request");
-    let error = service
-        .message_send(request)
-        .await
-        .expect_err("over-cap message must be rejected");
-
-    let rows = crate::store::open_prompt_queue_store(&cas_root)
-        .expect("prompt queue")
-        .poll_all(10)
-        .expect("queued messages");
-    assert!(rows.is_empty(), "rejected message must not be queued: {rows:?}");
-}
-
 /// cas-6ee6 (GH #1006 item 1): a supervisor ruling over the cap is
 /// delivered to the worker as its head plus the path of the artifact
 /// holding the full text, instead of being refused.

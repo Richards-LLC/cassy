@@ -123,7 +123,7 @@ def handler_for(state: StubState):
                 tool_name = request["params"]["name"]
                 if tool_name == "violet_read":
                     arguments = request["params"]["arguments"]
-                    assert arguments["channel"] == "cas-internal"
+                    assert arguments["channel"] == "cassy-internal"
                     is_html = arguments["file_id"] == "F-html"
                     assert arguments["since"] == (DEV_READ_SINCE if is_html else READ_SINCE)
                     assert arguments["include_files"] is True

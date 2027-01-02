@@ -115,7 +115,7 @@ least 1 second apart. A reply without `reply_to` is stray.
 
 ```json
 {"ok": true, "schema_version": 1, "kind": "message",
- "channel": {"id": "C0…", "name": "cas-internal"},
+ "channel": {"id": "C0…", "name": "cassy-internal"},
  "message": {"message_id": "…", "thread_id": "…", "permalink": "https://…"}}
 ```
 

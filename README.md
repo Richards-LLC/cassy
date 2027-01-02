@@ -450,7 +450,7 @@ reproduce, expected and observed behavior, OS and `cas --version`.
 Inside a factory session, record progress and evidence in the
 Cassy task and use coordination messages for handoffs and blockers. After a
 runtime release is verified, follow the [Slack release rubric](docs/RELEASE_SLACK_RUBRIC.md#runtime-releases-two-top-level-posts)
-for the user and developer posts in `#cas-internal`.
+for the user and developer posts in `#cassy-internal`.
 
 ## License
 

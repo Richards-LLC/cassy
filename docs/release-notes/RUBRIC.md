@@ -8,7 +8,7 @@
 
 ## Where to post
 
-- **Channel:** `#cas-internal` (`C0B44GUKDK2`)
+- **Channel:** `#cassy-internal` (`C0B44GUKDK2`)
 - **Deploy targets:**
   - merged to `staging` → label **`Staging`**
   - merged to `main` → label **`Live on production`**

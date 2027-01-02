@@ -4,7 +4,7 @@
 Violet hub/bot for Slack reads and writes: `violet.violet_read` and
 `violet.violet_post`. A supervisor handoff uses the same hub.
 
-**Target:** `#cas-internal` (`C0B44GUKDK2`); pass the name `cas-internal`.
+**Target:** `#cassy-internal` (`C0B44GUKDK2`); pass the name `cassy-internal`.
 Never use a production post as a transport probe. During an operational embargo,
 use read-only preflight on the designated test channel or DM; any test write
 needs explicit authorization.

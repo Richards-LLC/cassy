@@ -61,6 +61,33 @@ fn cas_803f_supervisor_backgrounded_long_bash_is_allowed() {
     }
 }
 
+/// #3058: OpenCode's `shell` takes `background`, and its model reads the
+/// warning with the result, after the command has run.
+#[test]
+fn opencode_shell_is_warned_with_its_own_parameter() {
+    let _env = TestEnvGuard::temp_home();
+    let warning = |tool: &str, tool_input: serde_json::Value| {
+        let input = HookInput {
+            session_id: "supervisor-foreground-fixture".into(),
+            cwd: "/test".into(),
+            hook_event_name: "PreToolUse".into(),
+            tool_name: Some(tool.into()),
+            tool_input: Some(tool_input),
+            agent_role: Some("supervisor".into()),
+            ..HookInput::default()
+        };
+        let output = serde_json::to_value(handle_pre_tool_use(&input, None).unwrap()).unwrap();
+        output.pointer("/hookSpecificOutput/additionalContext").and_then(|context| context.as_str()).unwrap_or_default().to_string()
+    };
+    let opencode = warning("shell", serde_json::json!({"command": "pnpm test", "timeout": 600000}));
+    assert!(opencode.contains("[H-49]") && opencode.contains("Next time pass background: true"), "{opencode}");
+    assert!(!opencode.contains("run_in_background"), "{opencode}");
+    let claude = warning("Bash", serde_json::json!({"command": "pnpm test"}));
+    assert!(claude.contains("[H-49]") && claude.contains("Rerun with run_in_background: true"), "{claude}");
+    let backgrounded = warning("shell", serde_json::json!({"command": "pnpm test", "background": true}));
+    assert!(!backgrounded.contains("H-49"), "{backgrounded}");
+}
+
 #[test]
 fn cas_803f_supervisor_short_bash_is_allowed() {
     let _env = TestEnvGuard::temp_home();

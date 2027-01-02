@@ -1,9 +1,9 @@
 //! Keep supervisors reachable (cas-803f). While a supervisor sits in a long
 //! foreground Bash call, operator and Commander messages wait until it
-//! returns. A call expected to run long must use `run_in_background` or go to
-//! a worker. Codex and Grok shells have no `run_in_background`, and a
-//! verifier's or other subagent's foreground call does not hold the
-//! supervisor's pane.
+//! returns. A call expected to run long must use `run_in_background`
+//! (`background` on OpenCode's `shell`) or go to a worker. Codex and Grok
+//! shells have no `run_in_background`, and a verifier's or other subagent's
+//! foreground call does not hold the supervisor's pane.
 use super::pre_tool::{shell_invocations, shell_statement_words, shell_word_basename, worker_command_rust_build};
 use cas_core::hooks::types::HookInput;
 use std::path::Path;
@@ -42,7 +42,8 @@ const SSH_VALUE_OPTIONS: &[&str] = &[
     "-Q", "-R", "-S", "-W", "-w",
 ];
 
-pub(super) fn denial(input: &HookInput) -> Option<String> {
+/// `tool` is the name the harness sent, before `input` was renamed to `Bash`.
+pub(super) fn denial(input: &HookInput, tool: Option<&str>) -> Option<String> {
     if input.tool_name.as_deref() != Some("Bash")
         || !crate::harness_policy::is_supervisor(input)
         // A verifier or other child is not the operator's pane. A Teams
@@ -60,9 +61,11 @@ pub(super) fn denial(input: &HookInput) -> Option<String> {
     }
     let command = tool_input.get("command").and_then(|value| value.as_str())?;
     let what = expected_long(tool_input, command, Path::new(&input.cwd))?;
+    // OpenCode's model reads this with the result of the call, which has run.
+    let advice = if tool == Some("shell") { "Next time pass background: true" } else { "Rerun with run_in_background: true" };
     Some(format!(
         "🚫 SUPERVISOR LONG FOREGROUND CALL: {what} can run past a minute, and operator and Commander messages cannot reach you until it returns. \
-         Rerun with run_in_background: true (you are woken when it exits), or delegate to a worker."
+         {advice} (you are woken when it exits), or delegate to a worker."
     ))
 }
 

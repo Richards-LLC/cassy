@@ -256,15 +256,15 @@ pub fn opencode_supervisor_role_prompt() -> String {
 }
 
 fn role_prompt(role: OpenCodeRole, name: &str) -> String {
+    if role == OpenCodeRole::Supervisor {
+        // The text `PtyConfig::opencode` launched with, so the merge changes nothing.
+        return crate::rendered_contract_surface("opencode", crate::ContractRole::Supervisor);
+    }
     // Reuse the canonical role contract from the leaf PTY crate so the
     // generated primary-agent prompt cannot drift from Claude/Codex/Grok.
     // OpenCode's MCP server name is `cas`, which the runtime sanitizes to
     // `cas_<tool>`; normalize only that intentional namespace difference.
-    let contract = match role {
-        OpenCodeRole::Worker => crate::claude_worker_contract(name),
-        OpenCodeRole::Supervisor => crate::claude_supervisor_contract("worker-a, worker-b"),
-    };
-    let contract = contract.replace("mcp__cas__", "cas_");
+    let contract = crate::claude_worker_contract(name).replace("mcp__cas__", "cas_");
     format!(
         "{contract} The OpenCode plugin records session identity, awaited tool attribution, and lifecycle signals; permission.ask is not a substitute for Cassy's pre-tool policy."
     )
@@ -575,6 +575,7 @@ mod tests {
     fn projection_merge_preserves_hosted_provider_and_adds_live_plugin() {
         let base = serde_json::json!({
             "agent": {"cassy-worker": {"mode": "primary"}, "title": {"model": "local/qwen3.8-max"}},
+            "compaction": {"background": false},
             "mcp": {"cas": {"type": "local", "command": ["cas", "serve"]}},
             "provider": {
                 "qwencloud": {
@@ -601,6 +602,11 @@ mod tests {
             "/tmp/cas-root/opencode/cassy-opencode-plugin"
         );
         assert_eq!(json["agent"]["title"]["model"], "local/qwen3.8-max");
+        assert_eq!(json["compaction"], serde_json::json!({"background": false}));
+        // #3058: the merge used to replace the launch's supervisor contract with Claude's.
+        let launched = cas_pty::PtyConfig::opencode("lead", "supervisor", PathBuf::from("/tmp"), None, None, None, None, None, None);
+        let launched: Value = serde_json::from_str(&launched.env.iter().find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT").unwrap().1).unwrap();
+        assert_eq!(json["agent"]["cassy-supervisor"]["prompt"], launched["agent"]["cassy-supervisor"]["prompt"]);
         assert_eq!(json["mcp"]["cas"]["codemode"], false);
         assert!(
             json["agent"]["cassy-worker"]["prompt"]

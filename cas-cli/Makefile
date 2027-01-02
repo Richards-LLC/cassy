@@ -230,6 +230,7 @@ test-ci-tiers:
 	cd .. && python3 scripts/test-factory-client-terminal.py --if-available --out target/ci-factory-client-terminal
 	cd .. && python3 scripts/test-journey-bundles.py
 	cd .. && node --test scripts/test-opencode-slack-policy.mjs
+	cd .. && node --test scripts/test-opencode-stay-reachable.mjs
 	cd .. && python3 scripts/test-release-budget-breach.py
 	cd .. && python3 scripts/test-release-report-post.py
 	cd .. && python3 scripts/test-release-report.py

@@ -96,4 +96,59 @@ async fn paired_device_imports_a_registered_project_and_a_read_only_device_canno
         let (status, shown) = reader.call("GET", &format!("/v1/guide/project?key={key}"), None).await;
         assert_eq!((status, &shown["project"]["slug"]), (StatusCode::OK, &json!("ledger")), "{key}: {shown}");
     }
+
+    // Start the shared CLI fixture from the same unlinked directory, in JSON-compatible YAML.
+    let fixture = env.home().join("hitchhiker");
+    std::fs::write(&fixture, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/cas-project/src/guide/fixtures/hitchhiker"))).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&fixture, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    env.set("HITCHHIKER_BIN", &fixture);
+    env.set("HITCHHIKER_HUB", &guide_dir);
+    // A hub restarted from a supervisor's pane keeps that role; the paired operator is still the caller.
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let original = serde_json::to_vec(&serde_yaml::from_str::<Value>(REGISTRY).unwrap()).unwrap();
+    std::fs::write(&registry, &original).unwrap();
+    assert!(Command::new(&fixture).arg("init-fixture").current_dir(&guide_dir).env_clear()
+        .env("PATH", "/usr/bin:/bin").status().unwrap().success());
+    let endpoint = "/v1/guide/save";
+    let runbook = repo.join("runbook.md");
+    std::fs::write(&runbook, "Deploy steps").unwrap();
+    project["docs"] = json!([{"title":"Deploy", "url":"https://github.com/Acme/Ledger/blob/main/runbook.md", "link_status":"unverified"}]);
+    let preview = json!({"project_key": "ledger-key", "action": "preview", "project": project});
+    let (status, plan) = operator.call("POST", endpoint, Some(preview)).await;
+    assert_eq!((status, &plan["status"]), (StatusCode::OK, &json!("preview")), "{plan}");
+    assert_eq!(plan["entry"]["project"]["slug"], "ledger");
+    assert!(plan["missing"].as_array().unwrap().contains(&json!("backup_owner")));
+    let apply = |action: Value, review: &Value| Some(json!({"project_key": "ledger-key", "action": action, "project": review["entry"]["project"], "evidence": review["evidence"]}));
+    let create = apply(json!("create_and_sync"), &plan);
+    let (status, refused) = reader.call("POST", endpoint, create.clone()).await;
+    assert_eq!((status, &refused["required_scope"]), (StatusCode::FORBIDDEN, &json!("factory:operate")));
+    for invalid in [
+        apply(json!({"update_and_sync": {}}), &plan),
+        Some(json!({"project_key": "ledger-key", "project": project})),
+        Some(json!({"project_key": "ledger-key", "action": "preview", "root": "/etc"})),
+    ] {
+        assert_eq!(operator.call("POST", endpoint, invalid).await.0, StatusCode::BAD_REQUEST);
+    }
+    // The registry and scanned workflow stay unchanged. Only the reviewed link breaks.
+    std::fs::remove_file(&runbook).unwrap();
+    let (status, rejected) = operator.call("POST", endpoint, create.clone()).await;
+    assert_eq!((status, &rejected["error"]), (StatusCode::CONFLICT, &json!("stale")), "{rejected}");
+    assert_eq!(std::fs::read(&registry).unwrap(), original);
+    std::fs::write(runbook, "Deploy steps").unwrap();
+
+    let failure = guide_dir.join("sync-fails");
+    std::fs::write(&failure, "").unwrap();
+    let (status, local) = operator.call("POST", endpoint, create).await;
+    assert_eq!((status, &local["status"]), (StatusCode::OK, &json!("sync_failed")), "{local}");
+    assert!(!guide_dir.join("remote.json").exists());
+    std::fs::remove_file(failure).unwrap();
+    let update = apply(json!({"update_and_sync": {"revision": local["revision"]}}), &local);
+    let (status, shared) = operator.call("POST", endpoint, update).await;
+    assert_eq!((status, &shared["status"]), (StatusCode::OK, &json!("synced")), "{shared}");
+    let remote: Value = serde_json::from_slice(&std::fs::read(guide_dir.join("remote.json")).unwrap()).unwrap();
+    assert_eq!(remote["projects"][1]["cassy_project_id"], "ledger-key");
+    let audit = operator.audit("guide:sync");
+    let outcomes: Vec<_> = audit.iter().map(|row| row["outcome"].as_str().unwrap()).collect();
+    assert_eq!(outcomes, ["requested", "failed", "requested", "failed", "requested", "allowed"]);
 }

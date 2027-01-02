@@ -16,6 +16,7 @@ test-support = ["cas-runtime/test-support"]
 
 [dependencies]
 cas-types = { path = "../cas-types" }
+cas-core = { path = "../cas-core" }
 cas-store = { path = "../cas-store" }
 cas-operator-crypto = { path = "../cas-operator-crypto" }
 cas-mux = { path = "../cas-mux" }

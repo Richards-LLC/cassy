@@ -100,15 +100,31 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
           const projects = [OZER, VIOLET, ...(saved ? [saved] : [])].filter(entry => !scope || entry.project.scope === scope);
           return route.fulfill({ headers, json: { projects, importable: saved ? [] : [{ project_key: KEY, name: "gabber-studio", slug: null }] } });
         }
-        if (url.pathname.endsWith("/preview")) return route.fulfill({ headers, json: PREVIEW });
         if (url.pathname.endsWith("/project")) {
           const found = url.searchParams.get("key") === KEY ? gabber : [OZER, VIOLET].find(entry => entry.project.cassy_project_id === url.searchParams.get("key"));
           return found ? route.fulfill({ headers, json: found }) : route.fulfill({ status: 404, headers, json: { error: "unknown_project" } });
         }
         const sent = request.postDataJSON();
+        expect(url.pathname).toBe("/v1/guide/save");
+        expect(sent.project_key).toBe(KEY);
+        const plan = (status: string, recovery: string | null = null) => ({
+          entry: { ...(saved ?? PREVIEW), project: sent.project ?? saved?.project ?? PREVIEW.project },
+          revision: saved ? `shared-${saves.length}` : null, status, recovery,
+          changed: saved ? [] : Object.keys(sent.project ?? PREVIEW.project),
+          evidence: saved ? "saved-snapshot" : "proposed-snapshot",
+          capabilities: ["preview", "apply", "sync"],
+          infra: { sources: ["vercel.json"], services: [{ vendor_name: "Vercel", category: "Hosting" }] },
+          missing: [...(!saved && !sent.project ? ["primary_owner", "backup_owner"] : []), "procedures", ...(!saved ? ["infra"] : []), "ci_deploy.rollback"],
+          vaults: Object.values(PREVIEW.project.vaults).map(name => ({ name, state: "unverified" })),
+        });
+        if (sent.action === "preview") return route.fulfill({ headers, json: plan("preview") });
+        if (sent.action) {
+          expect(sent.action).toEqual(saved ? { update_and_sync: { revision: `shared-${saves.length}` } } : "create_and_sync");
+        } else expect(sent.base_revision).toBe(saved.revision);
         saves.push(sent);
         saved = linked(sent.project, `r${saves.length}`, PREVIEW.scan);
-        return route.fulfill({ headers, json: saved });
+        const result = saves.length === 1 ? plan("sync_failed", "Check the connection and review again.") : plan("synced");
+        return route.fulfill({ headers, json: sent.action ? result : saved });
       });
       const field = (path: string) => sheet(page).locator(`[name="${path}"]`);
       const openDirectory = async () => {
@@ -137,21 +153,45 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
         await expect(sheet(page).getByTestId("guide-evidence")).toContainText("eas.json");
         expect(saves).toHaveLength(0);
       });
-      await journey.stage("Review what was found, name the owners and add it", async () => {
+      const notice = sheet(page).getByRole("status", { name: "Project directory notice" });
+      const press = (name: string) => sheet(page).getByRole("button", { name, exact: true }).click();
+      await journey.stage("Review the proposed shared entry without saving", async () => {
+        await expect(sheet(page).locator(".guide-facts").filter({ hasText: "Initially missing" })).toContainText("Primary owner, Backup owner");
         await field("name").fill("Gabber Studio");
         await field("scope").selectOption("client");
         await field("primary_owner").fill("Daniel V");
         await field("backup_owner").fill("Sam K");
-        await sheet(page).locator("form button[type='submit']").click();
-        await expect(sheet(page).locator("[data-platform='mobile_ios']")).toContainText("testflight");
-        expect(saves).toEqual([{ project_key: KEY, base_revision: null, project: { ...PREVIEW.project, name: "Gabber Studio", scope: "client", primary_owner: "Daniel V", backup_owner: "Sam K" } }]);
+        await press("Review sync");
+        await expect(sheet(page).getByRole("heading", { name: "Review Gabber Studio" })).toBeVisible();
+        await expect(sheet(page)).toContainText("share the entire project record and its infrastructure snapshot");
+        await expect(sheet(page)).toContainText("Daniel V · backup Sam K");
+        await expect(sheet(page)).toContainText("Infrastructure, Rollback");
+        await expect(sheet(page)).toContainText("Vercel · Hosting");
+        await expect(sheet(page)).toContainText("vercel.json");
+        await expect(sheet(page)).toContainText(KEY);
+        expect(saves).toHaveLength(0);
       });
-      await journey.stage("Change the backup owner", async () => {
-        await sheet(page).getByRole("button", { name: "Edit", exact: true }).click();
+      await journey.stage("Keep the local changes when sync fails", async () => {
+        await press("Create and sync");
+        await expect(notice).toContainText("Sync failed");
+        await expect(notice).not.toContainText("synced");
+        await expect(field("backup_owner")).toHaveValue("Sam K");
+        expect(saves).toEqual([{ project_key: KEY, action: "create_and_sync", evidence: "proposed-snapshot", project: { ...PREVIEW.project, name: "Gabber Studio", scope: "client", primary_owner: "Daniel V", backup_owner: "Sam K" } }]);
+      });
+      await journey.stage("Review again and confirm verified sync", async () => {
+        await press("Review sync");
+        await press("Retry sync");
+        await expect(notice).toContainText("Gabber Studio synced");
+        await expect(sheet(page).locator("[data-platform='mobile_ios']")).toContainText("testflight");
+        expect(saves[1]).toEqual({ ...saves[0], evidence: "saved-snapshot", action: { update_and_sync: { revision: "shared-1" } } });
+      });
+      await journey.stage("Change the backup owner locally", async () => {
+        await press("Edit");
         await field("backup_owner").fill("Priya N");
-        await sheet(page).locator("form button[type='submit']").click();
-        await expect(sheet(page).locator(".guide-facts").first()).toContainText("Priya N");
-        expect(saves[1]).toMatchObject({ project_key: KEY, base_revision: "r1", project: { backup_owner: "Priya N", primary_owner: "Daniel V" } });
+        await press("Save locally");
+        await expect(notice).toContainText("Nothing shared");
+        await expect(sheet(page).locator(".guide-facts").filter({ hasText: "Backup owner" })).toContainText("Priya N");
+        expect(saves[2]).toEqual({ project_key: KEY, base_revision: "r2", project: { ...saves[0].project, backup_owner: "Priya N" } });
       });
       await journey.stage("Copy the repository URL", async () => {
         await sheet(page).locator(`[data-copy="${REPO_URL}"]`).click();

@@ -1437,9 +1437,9 @@ impl Cursor {
     ) {
         let step = cas_observe::harness_observation::agy_step(value);
         let index = value["step_index"].as_u64();
-        if step == AgyStep::TurnStart {
+        if cas_observe::harness_observation::agy_starts_turn(value, self.pending.is_some()) {
             let mut turn = Pending::new(&index.unwrap_or_default().to_string(), at, self.usage);
-            // A system message re-invokes the model with a finished background task.
+            // Between turns, a system message re-invokes the model with a finished background task.
             let origin = (value["type"] == "SYSTEM_MESSAGE").then_some("task-notification");
             turn.attribute(root, &text(&value["content"]), origin, agent, session, queue, agents);
             self.pending = Some(turn);

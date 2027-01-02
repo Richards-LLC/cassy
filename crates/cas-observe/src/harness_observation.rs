@@ -398,8 +398,9 @@ fn scan_grok_completion(path: &Path, delivered_at: DateTime<Utc>) -> HarnessObse
 }
 
 /// What one agy `transcript.jsonl` step does to the turn. A step is one record:
-/// `USER_INPUT` is a prompt, `SYSTEM_MESSAGE` a system notice that re-invokes
-/// the model (a finished background task), `PLANNER_RESPONSE` the model's output
+/// `USER_INPUT` is a prompt, `SYSTEM_MESSAGE` a system notice (a finished
+/// background task that re-invokes the model, or hook context inside a turn, see
+/// [`agy_starts_turn`]), `PLANNER_RESPONSE` the model's output
 /// (it lists the tool calls it makes, and ends the turn when it makes none) and
 /// `GENERIC` one finished tool call. Steps carry no call ids, and a timestamp
 /// only as `created_at` in whole seconds.
@@ -431,6 +432,13 @@ pub fn agy_step(value: &Value) -> AgyStep {
         }
         _ => AgyStep::Other,
     }
+}
+
+/// Whether a step opens a new turn. A `SYSTEM_MESSAGE` during an open turn is
+/// hook context for that turn; only one between turns wakes its own.
+pub fn agy_starts_turn(value: &Value, turn_open: bool) -> bool {
+    agy_step(value) == AgyStep::TurnStart
+        && !(turn_open && value.get("type").and_then(Value::as_str) == Some("SYSTEM_MESSAGE"))
 }
 
 pub fn agy_step_time(value: &Value) -> Option<DateTime<Utc>> {
@@ -895,6 +903,8 @@ fn scan_grok(path: &Path, after: Option<DateTime<Utc>>, latest: bool) -> Harness
 /// both fall in the same second.
 fn scan_agy_turns(path: &Path) -> HarnessObservations {
     let mut observations = HarnessObservations::default();
+    // Also true when the tail begins inside a turn whose start it cut off.
+    let mut open = false;
     crate::worker_liveness::tail_records(path, |value| {
         let Some(at) = agy_step_time(value) else {
             return;
@@ -905,7 +915,7 @@ fn scan_agy_turns(path: &Path) -> HarnessObservations {
             evidence: format!("agy transcript {} contains {what}", path.display()),
         };
         match step {
-            AgyStep::TurnStart => {
+            AgyStep::TurnStart if agy_starts_turn(value, open) => {
                 observations = HarnessObservations {
                     wake: Some(observed("a turn start")),
                     ..HarnessObservations::default()
@@ -919,8 +929,13 @@ fn scan_agy_turns(path: &Path) -> HarnessObservations {
                     observations.completion = Some(observed("a turn end"));
                 }
             }
-            AgyStep::ToolResult | AgyStep::Other => {}
+            AgyStep::TurnStart | AgyStep::ToolResult | AgyStep::Other => {}
         }
+        open = match step {
+            AgyStep::TurnEnd => false,
+            AgyStep::Other => open,
+            _ => true,
+        };
     });
     observations
 }

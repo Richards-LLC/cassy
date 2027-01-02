@@ -1596,6 +1596,17 @@ impl PtyConfig {
         }
     }
 
+    /// Keep the conversation while the replacement gets its own Cassy registration.
+    pub fn resume_opencode_session(&mut self, id: &str) {
+        let flag = self.args.iter().rposition(|arg| arg == "--session").expect("OpenCode launch names its session");
+        self.args[flag + 1] = id.to_owned();
+        for (name, value) in &mut self.env {
+            if name == "CAS_OPENCODE_SESSION_ID" || name == "CAS_OPENCODE_RESUME_SESSION_ID" {
+                *value = id.to_owned();
+            }
+        }
+    }
+
     /// Create config for an OpenCode TUI instance (cas-753a).
     ///
     /// The absolute project argument selects the worktree, and
@@ -1636,6 +1647,7 @@ impl PtyConfig {
             // the process must identify itself unconditionally.
             ("CAS_FACTORY_WORKER_CLI".to_string(), "opencode".to_string()),
             ("CAS_OPENCODE_SESSION_ID".to_string(), opencode_session.clone()),
+            ("CAS_OPENCODE_RESUME_SESSION_ID".to_string(), String::new()),
             // OpenCode offers its free hosted models unless told not to.
             ("OPENCODE_DISABLE_FREE_MODELS".to_string(), "1".to_string()),
             // With machines on, a tool path may name another computer, which

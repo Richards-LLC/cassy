@@ -26,6 +26,7 @@ function ownSession() {
   try { return readFileSync(ACP_SESSION_PATH, "utf8").trim(); } catch { return ""; }
 }
 // Commander's model pick arrives in the first file and is answered in the second.
+const RELOAD_REQUEST_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.reload-request.json`);
 const MODEL_REQUEST_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.model-request.json`);
 const MODEL_ANSWER_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.model-answer.json`);
 const MODEL_POLL_MS = 500;
@@ -420,11 +421,14 @@ async function start(ctx) {
 
   mkdirSync(STATE_DIR, { recursive: true });
   // A plugin reload mid-turn keeps what is already recorded.
-  if (!readState()) {
+  const existing = readState();
+  if (existing) {
+    writeState({ ...existing, reload_supported: true });
+  } else {
     transcribe("session_started");
     const at = Date.now();
     writeState({
-      schema_version: 1, cas_session_id: CAS_SESSION_ID, opencode_session_id: ownSession() || (OVER_ACP ? null : LAUNCH_SESSION), directory: DIRECTORY,
+      schema_version: 1, reload_supported: true, cas_session_id: CAS_SESSION_ID, opencode_session_id: ownSession() || (OVER_ACP ? null : LAUNCH_SESSION), directory: DIRECTORY,
       database: process.env.OPENCODE_DB || null, liveness: "idle", last_event_at: at, last_activity_at: at, active_tool: null, last_tool: null,
     });
   }
@@ -432,7 +436,23 @@ async function start(ctx) {
   const stop = new AbortController();
   const heartbeat = setInterval(() => record(() => ({}), false), HEARTBEAT_MS);
   const models = modelSwitcher(ctx);
-  const modelPoll = setInterval(() => { followAcpSession(); void models.tick(); }, MODEL_POLL_MS);
+  let reconnecting = false;
+  async function reconnectIfRequested() {
+    if (reconnecting) return;
+    const expires = readJson(RELOAD_REQUEST_PATH);
+    if (expires === null) return;
+    reconnecting = true;
+    try {
+      rmSync(RELOAD_REQUEST_PATH, { force: true });
+      if (Date.now() > expires) return;
+      // Withdraw only Cassy, then restore its original server configuration.
+      const edit = await ctx.mcp.transform(editor => editor.remove("cas"));
+      try { await ctx.mcp.reload(); }
+      finally { await edit.dispose(); await ctx.mcp.reload(); }
+    } catch (error) { console.error("Cassy could not reconnect its OpenCode MCP server:", error); }
+    finally { reconnecting = false; }
+  }
+  const modelPoll = setInterval(() => { followAcpSession(); void reconnectIfRequested(); void models.tick(); }, MODEL_POLL_MS);
   // Once the event stream is gone the recorded state can no longer be
   // trusted, so the heartbeat stops with it and Cassy sees the signal expire.
   void (async () => {

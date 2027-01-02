@@ -25,6 +25,9 @@ for line in sys.stdin:
     m = json.loads(line); method, id = m.get("method"), m.get("id")
     if method == "initialize":
         send(id=id, result={"_meta": {"steering": {"supported": True}}} if steering else {})
+    elif method == "session/resume":
+        assert m["params"]["sessionId"] == "ses_previous"
+        send(id=id, result={})
     elif method == "session/new":
         if held is not None:
             send(id=held, error={"message": "Session already has an active ACP prompt: ses_1"})
@@ -142,6 +145,27 @@ fn startup_and_discovered_commands_keep_typed_and_pasted_input_separate() {
         }
         host.shut_down();
     }
+}
+
+#[test]
+fn restarted_opencode_host_prompts_the_resumed_conversation() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    env.set("CAS_ROOT", dir.path());
+    env.set("CAS_SESSION_ID", "replacement");
+    env.set("CAS_OPENCODE_RESUME_SESSION_ID", "ses_previous");
+    let shown = Shown::default();
+    let (events, inbox) = channel();
+    let harness = cas_mux::SupervisorCli::OpenCode;
+    let options = HostOptions { harness, model: None, effort: None, prompt: None,
+        command: ["python3", "-c", SERVER].map(String::from).to_vec() };
+    let mut host = Host::new(cas_mux::transport::adapter(harness).unwrap(), options, dir.path().into(), Box::new(shown.clone()), events);
+    host.open_launch_session().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.path().join("opencode/sessions/replacement.acp-session")).unwrap(), "ses_previous");
+    host.prompt("continue".into()).unwrap();
+    while host.prompting() { host.message(receive(&inbox)).unwrap(); }
+    shown.wait_for("GOT continue @ses_previous");
+    host.shut_down();
 }
 
 fn test_host(cwd: &Path, harness: cas_mux::SupervisorCli, server_args: &[&str]) -> (Host, Receiver<Event>, Shown) {

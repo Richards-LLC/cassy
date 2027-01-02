@@ -927,6 +927,7 @@ impl Pane {
         teams: Option<&TeamsSpawnConfig>,
         factory_session: Option<&str>,
         require_gateway: bool,
+        resume_opencode: Option<&str>,
     ) -> Result<(Self, bool)> {
         let transport = crate::transport::configured(cas_root.map(PathBuf::as_path), cli)?;
         transport.prepare_workdir(cli, &cwd, None)?;
@@ -942,6 +943,9 @@ impl Pane {
             teams,
             require_gateway,
         );
+        if let Some(id) = resume_opencode {
+            config.resume_opencode_session(id);
+        }
         crate::gateway::ensure_served(&config, cli.backend().name())?;
         cli.backend().settle_launch(&mut config)?;
         let gateway_routed = crate::gateway::is_gateway_routed(&config);
@@ -987,6 +991,7 @@ impl Pane {
             teams,
             factory_session,
             false,
+            None,
         )
         .map(|(pane, _)| pane)
     }

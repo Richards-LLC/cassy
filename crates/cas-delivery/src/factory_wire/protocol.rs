@@ -1051,6 +1051,11 @@ pub struct SessionCardSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
 pub struct SessionState {
+    /// Why an automatic OpenCode reconnect is waiting at this supervisor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_reload_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued_reload_requires_restart: bool,
     /// Currently focused pane ID
     pub focused_pane: Option<String>,
     /// All panes in the session
@@ -1635,6 +1640,8 @@ mod tests {
         let current = DaemonMessage::Welcome {
             session_name: "factory-1".to_string(),
             state: SessionState {
+                queued_reload_reason: None,
+                queued_reload_requires_restart: false,
                 focused_pane: None,
                 panes: Vec::new(),
                 epic_id: None,
@@ -1816,6 +1823,8 @@ mod tests {
         let current = DaemonMessage::Welcome {
             session_name: "factory-1".to_string(),
             state: SessionState {
+                queued_reload_reason: None,
+                queued_reload_requires_restart: false,
                 focused_pane: None,
                 panes: Vec::new(),
                 epic_id: None,

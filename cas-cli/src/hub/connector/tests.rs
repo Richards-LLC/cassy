@@ -55,6 +55,8 @@ async fn daemon_replacement_closes_old_viewers_and_replays_only_fresh_welcome_ca
             let welcome = DaemonMessage::Welcome {
                 session_name: "factory-a".into(),
                 state: SessionState {
+                    queued_reload_reason: None,
+                    queued_reload_requires_restart: false,
                     focused_pane: Some(title.into()),
                     panes: vec![PaneInfo {
                         id: title.into(),

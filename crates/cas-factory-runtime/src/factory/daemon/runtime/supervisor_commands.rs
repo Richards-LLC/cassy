@@ -55,6 +55,8 @@ const AUTO_RELOAD_SCAN: Duration = Duration::from_secs(15);
 /// the operator's confirmed Reload Cassy; Commander names any supervisor still behind.
 #[derive(Default)]
 pub struct AutoReload {
+    pub waiting: Option<&'static str>,
+    pub waiting_for_restart: bool,
     scan: Option<tokio::task::JoinHandle<Option<String>>>,
     pub scanned: Option<Instant>,
     /// The installed build the supervisor's MCP lags behind, as of the last scan.
@@ -79,7 +81,7 @@ pub const COMMAND_SETTLE: Duration = Duration::from_secs(2);
 const COMMAND_SETTLE_WAIT: Duration = Duration::from_secs(3);
 /// OpenCode's plugin refuses a model request older than this, so a late one never changes a session
 /// whose operator was already told that nothing was confirmed.
-const OPENCODE_MODEL_REQUEST_TTL: Duration = Duration::from_secs(10);
+const OPENCODE_REQUEST_TTL: Duration = Duration::from_secs(10);
 const OPENCODE_MODEL_DEADLINE: Duration = Duration::from_secs(20);
 /// A late answer still settles its receipt this long after the request.
 const OPENCODE_ANSWER_WATCH: Duration = Duration::from_secs(60);
@@ -139,11 +141,11 @@ type Stamp = (Instant, std::time::SystemTime);
 
 /// A typed reconnect's Enter or a panel's reload key, sent once it reaches the pane; or the old
 /// supervisor's teardown before a restart.
-enum Sent { Key(cas_mux::PayloadWrite), Restart(Stamp) }
+enum Sent { Key(cas_mux::PayloadWrite), Requested(Stamp) }
 
 impl Sent {
     fn mark(&self) -> Option<u64> {
-        start_clock_at(match self { Self::Key(write) => write.submitted_at()?, Self::Restart(at) => *at })
+        start_clock_at(match self { Self::Key(write) => write.submitted_at()?, Self::Requested(at) => *at })
     }
 }
 
@@ -221,13 +223,13 @@ pub fn start_clock_at((_, wall): Stamp) -> Option<u64> {
 pub fn start_clock_at(_: Stamp) -> Option<u64> { None }
 
 /// The installed build a reconnect would bring the supervisor to, if its live Cassy MCP runs another.
-fn lagging_build(root: &std::path::Path, session: &str, supervisor: &str, attempted: Option<&str>) -> Option<String> {
+fn lagging_build(root: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli, attempted: Option<&str>) -> Option<String> {
     let server = registered_cassy_server(root, session, supervisor)?;
     let (version, build) = crate::factory_binary_skew::installed_identity()?;
     let installed = format!("{version} ({})", build.as_deref().unwrap_or("build hash unavailable"));
     if attempted == Some(installed.as_str()) || server.is_installed_build(&version, build.as_deref()) { return None; }
     // `/mcp reconnect` needs a Claude Code that has it; an unverified one is left to Commander.
-    verify_claude_reload_version(root, session, supervisor).ok()?;
+    if cli == cas_mux::SupervisorCli::Claude { verify_claude_reload_version(root, session, supervisor).ok()?; }
     Some(installed)
 }
 
@@ -289,6 +291,10 @@ impl FactoryDaemon {
                 saved.receipt.phase = Phase::Unconfirmed;
                 saved.receipt.interactive = false;
                 saved.receipt.detail = "The daemon restarted after command submission; execution is uncertain. Do not resend automatically.".into();
+            }
+            if saved.receipt.phase == Phase::Queued && saved.receipt.command == Command::ReloadCassy {
+                saved.receipt.can_reload_now = self.app.mux.supervisor()
+                    .is_some_and(|pane| supports_opencode_reconnect(self.app.cas_dir(), pane));
             }
             let elapsed = (Utc::now() - saved.at).to_std().unwrap_or_default();
             let panel = saved.panel && saved.receipt.command == Command::ReloadCassy;
@@ -429,7 +435,7 @@ impl FactoryDaemon {
                 self.forget_probe_pane(&name);
                 for record in self.supervisor_commands.records.values_mut() {
                     // A Codex reload is this restart; the replacement's MCP process proves it. A panel walk belonged to the pane that is gone.
-                    if record.receipt.command == Command::ReloadCassy && record.receipt.phase == Phase::Submitted && record.menu.is_none() { record.sent = Some(Sent::Restart(torn_down)); continue; }
+                    if record.receipt.command == Command::ReloadCassy && record.receipt.phase == Phase::Submitted && record.menu.is_none() { record.sent = Some(Sent::Requested(torn_down)); continue; }
                     record.menu = None;
                     if matches!(record.receipt.phase, Phase::Queued | Phase::Submitted) || record.receipt.interactive {
                         let queued = record.receipt.phase == Phase::Queued && !record.reload_restart;
@@ -600,7 +606,7 @@ fn codex_live_placeholder(pane: &cas_mux::Pane, row: usize) -> bool {
 
 /// Why a queued command still waits, in its receipt's words, or `None` once it can be typed.
 /// Without it a held command read "queued" forever with no cause (cas-47995).
-fn queued_hold(idle: Option<bool>, pane: &cas_mux::Pane, injecting: bool) -> Option<&'static str> {
+fn queued_hold(idle: Option<bool>, pane: &cas_mux::Pane, injecting: bool, native_idle: bool) -> Option<&'static str> {
     Some(match idle {
         Some(false) => "the supervisor's turn has not ended",
         None => "the supervisor's turn state cannot be read",
@@ -608,7 +614,7 @@ fn queued_hold(idle: Option<bool>, pane: &cas_mux::Pane, injecting: bool) -> Opt
         Some(true) if !pane.ready_for_injection() => "the supervisor is not ready for input",
         Some(true) if pane.is_composer_dirty() => "an unsent draft is in the supervisor's prompt",
         Some(true) if injecting => "a message is being typed into the supervisor",
-        Some(true) if !pane_prompt(pane, true) => "the supervisor's empty prompt is not on screen",
+        Some(true) if !pane_prompt(pane, native_idle) => "the supervisor's empty prompt is not on screen",
         Some(true) => return None,
     })
 }
@@ -854,6 +860,19 @@ fn registered_supervisor(cas_dir: &std::path::Path, session: &str, supervisor: &
         .max_by_key(|agent| (agent.status == cas_types::AgentStatus::Active, agent.registered_at))
 }
 
+fn supports_opencode_reconnect(root: &std::path::Path, pane: &cas_mux::Pane) -> bool {
+    pane.harness() == cas_mux::SupervisorCli::OpenCode && pane.harness_session_id().is_some_and(|own| {
+        cas_observe::opencode_liveness::observe(root, &own, Utc::now().timestamp_millis() as u64, true)
+            .is_some_and(|observation| observation.state.reload_supported)
+    })
+}
+
+fn request_opencode_reconnect(root: &std::path::Path, pane: &cas_mux::Pane) -> anyhow::Result<()> {
+    let own = pane.harness_session_id().ok_or_else(|| anyhow::anyhow!("OpenCode has no launch session ID"))?;
+    cas_mux::request_opencode_reload(root, &own, (Utc::now() + OPENCODE_REQUEST_TTL).timestamp_millis())?;
+    Ok(())
+}
+
 /// The Cassy session whose files the OpenCode supervisor's plugin reads and writes.
 fn opencode_session(root: &std::path::Path, session: &str, supervisor: &str) -> Option<String> {
     let agent = registered_supervisor(root, session, supervisor)?;
@@ -1090,14 +1109,14 @@ impl FactoryDaemon {
         self.supervisor_commands.badge = Some(tokio::task::spawn_blocking(move ||
             registered_cassy_server(&root, &session, &supervisor).as_ref().and_then(loaded_badge)));
     }
-    /// Reconnect a Claude supervisor still on an older Cassy MCP at its next quiet
+    /// Reconnect a Claude or OpenCode supervisor still on an older Cassy MCP at its next quiet
     /// moment (cas-cc14): the same idle gates as a queued command, no receipt, and it
     /// yields to any operator command or restart in flight.
     pub fn advance_auto_reload(&mut self) {
-        let claude = self.app.mux.supervisor()
-            .is_some_and(|pane| !pane.has_exited() && pane.harness() == cas_mux::SupervisorCli::Claude);
+        use cas_mux::SupervisorCli::{Claude, OpenCode};
         let auto = &mut self.supervisor_commands.auto_reload;
-        if !claude { auto.lagging = None; return; }
+        let Some(cli @ (Claude | OpenCode)) = self.app.mux.supervisor().filter(|pane| !pane.has_exited()).map(|pane| pane.harness())
+            else { auto.lagging = None; auto.waiting = None; return };
         if let Some(job) = auto.scan.take_if(|job| job.is_finished()) {
             auto.lagging = futures_util::FutureExt::now_or_never(job).and_then(Result::ok).flatten();
         }
@@ -1105,34 +1124,49 @@ impl FactoryDaemon {
             auto.scanned = Some(Instant::now());
             let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
             let attempted = auto.attempted.clone();
-            auto.scan = Some(tokio::task::spawn_blocking(move || lagging_build(&root, &session, &supervisor, attempted.as_deref())));
+            auto.scan = Some(tokio::task::spawn_blocking(move || lagging_build(&root, &session, &supervisor, cli, attempted.as_deref())));
         }
-        let Some(installed) = auto.lagging.clone().filter(|installed| auto.attempted.as_ref() != Some(installed)) else { return };
+        let Some(installed) = auto.lagging.clone().filter(|installed| auto.attempted.as_ref() != Some(installed)) else { auto.waiting = None; return };
         // Unrestored receipts may hold a queued command; a restart or an operator command in flight owns the prompt.
         // The idle sample is dropped with the block: the turn may reopen before it lifts, and a stale idle=true would type into it.
         if !self.supervisor_commands.restored || self.supervisor_commands.restart.is_some() || self.supervisor_commands.records.values()
-            .any(|record| matches!(record.receipt.phase, Phase::Queued | Phase::Submitted) || record.receipt.interactive) { auto.idle = None; return; }
+            .any(|record| matches!(record.receipt.phase, Phase::Queued | Phase::Submitted) || record.receipt.interactive) { auto.idle = None; auto.waiting = None; return; }
         if auto.idle.as_ref().is_none_or(|job| !job.is_finished()) {
             if auto.idle.is_none() && auto.idle_polled.is_none_or(|at| at.elapsed() >= COMMAND_READINESS_POLL) {
                 auto.idle_polled = Some(Instant::now());
                 let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
-                auto.idle = Some(tokio::task::spawn_blocking(move || command_turn_idle(&root, &session, &supervisor, cas_mux::SupervisorCli::Claude)));
+                auto.idle = Some(tokio::task::spawn_blocking(move || command_turn_idle(&root, &session, &supervisor, cli)));
             }
             return;
         }
         let idle = auto.idle.take().and_then(|job| futures_util::FutureExt::now_or_never(job)).and_then(Result::ok).flatten();
         let Some(pane) = self.app.mux.supervisor() else { return };
-        let Some(text) = Command::ReloadCassy.mapping(pane.harness()) else { return };
-        // Unlike a queued command, no operator is waiting: a busy marker on the screen vetoes the reconnect.
-        if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
-            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !pane_prompt(pane, false) { return; }
-        match pane.inject_command_tracked(text) {
-            Ok(_) => {
-                tracing::info!(%installed, "installed build is newer than the supervisor's Cassy MCP; reconnecting it at the turn boundary");
-                auto.attempted = Some(installed);
-                auto.lagging = None;
+        // Automatic reload also waits for a clear screen when the native turn has ended.
+        let hold = queued_hold(idle, pane, self.app.mux.pane_inject_busy(pane.id()), false);
+        let plugin = supports_opencode_reconnect(self.app.cas_dir(), pane);
+        if cli == OpenCode {
+            auto.waiting = hold;
+            auto.waiting_for_restart = !plugin;
+        }
+        if hold.is_some() { return; }
+        let reconnect = if plugin {
+            request_opencode_reconnect(self.app.cas_dir(), pane)
+        } else if cli == OpenCode {
+            match self.begin_supervisor_restart("automatic Reload Cassy") {
+                Ok(true) => Ok(()),
+                Ok(false) => return,
+                Err(detail) => Err(anyhow::anyhow!(detail)),
             }
-            Err(error) => tracing::warn!(%error, "automatic Reload Cassy could not be typed; retrying at the next quiet moment"),
+        } else {
+            pane.inject_command_tracked("/mcp reconnect cas").map(|_| ()).map_err(anyhow::Error::from)
+        };
+        match reconnect {
+            Ok(()) => {
+                tracing::info!(%installed, "installed build is newer than the supervisor's Cassy MCP; reconnecting it at the turn boundary");
+                self.supervisor_commands.auto_reload.attempted = Some(installed);
+                self.supervisor_commands.auto_reload.lagging = None;
+            }
+            Err(error) => tracing::warn!(%error, "automatic Reload Cassy could not start; retrying at the next quiet moment"),
         }
     }
     /// Record what OpenCode's plugin did with a model pick, whether or not a browser is still asking.
@@ -1211,17 +1245,22 @@ impl FactoryDaemon {
         }
         let idle = self.supervisor_commands.readiness.take()
             .and_then(|job| futures_util::FutureExt::now_or_never(job)).and_then(Result::ok).flatten();
+        self.submit_queued_command(owner, idle, false);
+    }
+
+    fn submit_queued_command(&mut self, owner: Owner, idle: Option<bool>, reload_now: bool) {
         let Some(pane) = self.app.mux.supervisor() else { return };
         let command = self.supervisor_commands.records[&owner].receipt.command;
         let rerun = self.supervisor_commands.records[&owner].reload_restart;
         let reload = command == Command::ReloadCassy;
         // An ACP pane has no panel to walk.
-        let restart = reload && (matches!(pane.harness(), cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode)
+        let plugin = reload && supports_opencode_reconnect(self.app.cas_dir(), pane);
+        let restart = reload && !plugin && (matches!(pane.harness(), cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode)
             || pane.transport_kind() == cas_mux::transport::TransportKind::Acp || rerun);
         let walks = reload && !restart && matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy);
         let text = command.mapping(pane.harness());
-        if text.is_none() && !restart { return; }
-        if let Some(hold) = queued_hold(idle, pane, self.app.mux.pane_inject_busy(pane.id())) {
+        if text.is_none() && !restart && !plugin { return; }
+        if !(plugin && reload_now) && let Some(hold) = queued_hold(idle, pane, self.app.mux.pane_inject_busy(pane.id()), true) {
             let record = self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned");
             // A queued restart keeps its own account: its reload was typed before. Codex reloads
             // by restarting, so a queued reload is named, not given a slash command it never types.
@@ -1253,6 +1292,30 @@ impl FactoryDaemon {
                 },
                 Err(error) => { tracing::warn!(%error, "command claim deferred"); return; },
             }
+        }
+        if plugin {
+            let at = (Instant::now(), std::time::SystemTime::now());
+            let result = request_opencode_reconnect(self.app.cas_dir(), pane);
+            let record = self.supervisor_commands.records.get_mut(&owner).unwrap();
+            record.started = at.0;
+            record.at = Utc::now();
+            record.receipt.can_reload_now = false;
+            match result {
+                Ok(()) => {
+                    let auto = &mut self.supervisor_commands.auto_reload;
+                    if let Some(installed) = auto.lagging.take() { auto.attempted = Some(installed); }
+                    auto.waiting = None;
+                    record.sent = Some(Sent::Requested(at));
+                    record.receipt.phase = Phase::Submitted;
+                    record.receipt.detail = "OpenCode was asked to reconnect Cassy. Waiting for the installed build.".into();
+                }
+                Err(error) => {
+                    record.receipt.phase = Phase::Refused;
+                    record.receipt.detail = format!("OpenCode reconnect request failed: {error}");
+                }
+            }
+            if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+            return;
         }
         if restart {
             self.restart_to_reload(&owner, if rerun { "The harness's own reload did not start a new Cassy process. Restarting the supervisor on the installed build; workers keep running." }
@@ -1491,7 +1554,8 @@ impl FactoryDaemon {
     /// the reservation holds, and before the queue advances (cas-47995).
     pub fn record_command(&mut self, owner: Owner, command: Command, reload_before: Vec<u32>, phase: Phase, detail: String, replaces: Option<&Owner>) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
-        let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
+        let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false,
+            can_reload_now: queued && command == Command::ReloadCassy && self.app.mux.supervisor().is_some_and(|pane| supports_opencode_reconnect(self.app.cas_dir(), pane)) };
         let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: None, hook: None, last_key: None, output_from: 0, reload_before, sent: None, birth: current_birth(), shell: None, model_pick: None, menu: None, reload_restart: false, turn_running: false };
         anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &record.saved()?, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
         if let Some(replaced) = replaces { self.cancel_held(replaced, &format!(" by {}", slash(command))); }
@@ -1506,7 +1570,7 @@ impl FactoryDaemon {
     /// build needs nothing. Otherwise the reload waits for a quiet moment,
     /// never a running turn. Claude reconnects natively; Grok and agy restart
     /// Cassy from their own MCP panel; Codex 0.166 has no MCP reconnect
-    /// (`/mcp [verbose | login <name>]`), and OpenCode is treated the same, so the supervisor restarts on the
+    /// (`/mcp [verbose | login <name>]`), so its supervisor restarts on the
     /// installed build while workers keep running, as does any other
     /// supervisor whose panel did not start a new Cassy process. The MCP front
     /// cannot do it: it refuses any swap whose tool schemas changed (front.rs
@@ -1515,7 +1579,7 @@ impl FactoryDaemon {
         use cas_mux::SupervisorCli::Claude;
         let (cli, transport) = self.app.mux.supervisor().map(|pane| (pane.harness(), pane.transport_kind()))
             .ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
-        anyhow::ensure!(cli == Claude || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli, transport).unwrap_or_else(|| "This restarts the supervisor.".into()));
+        anyhow::ensure!(!Command::restarts_on_reload(cli) || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli, transport).unwrap_or_else(|| "This restarts the supervisor.".into()));
         let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
         let (servers, installed) = tokio::task::spawn_blocking(move || {
             if cli == Claude { verify_claude_reload_version(&root, &session, &supervisor)?; }
@@ -1538,9 +1602,15 @@ impl FactoryDaemon {
         if cli == Claude && matches!(tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await, Ok(Ok(()))) {
             return Ok(ReloadAdmission::TypeNow(before));
         }
-        self.record_command(owner, Command::ReloadCassy, before, Phase::Queued,
-            "Waiting for a quiet moment: Cassy reloads when the supervisor's turn ends. Nothing has been sent yet.".into(), None)
-            .map(ReloadAdmission::Answered)
+        let now = confirmed && self.supervisor_commands.auto_reload.waiting.is_some()
+            && self.app.mux.supervisor().is_some_and(|pane| supports_opencode_reconnect(self.app.cas_dir(), pane));
+        let receipt = self.record_command(owner.clone(), Command::ReloadCassy, before, Phase::Queued,
+            "Waiting for a quiet moment: Cassy reloads when the supervisor's turn ends. Nothing has been sent yet.".into(), None)?;
+        if now && self.supervisor_commands.records[&owner].receipt.phase == Phase::Queued {
+            self.submit_queued_command(owner.clone(), None, true);
+            return Ok(ReloadAdmission::Answered(DaemonMessage::SupervisorCommandReceipt { receipt: self.supervisor_commands.records[&owner].receipt.clone() }));
+        }
+        Ok(ReloadAdmission::Answered(receipt))
     }
     /// Check a Model pick against the supervisor account's served list; an unreadable list types nothing.
     async fn checked_model_line(&self, pick: ModelPick) -> anyhow::Result<String> {
@@ -1678,14 +1748,14 @@ impl FactoryDaemon {
             let before = screen(pane);
             let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
             let receipt = Receipt { device_id: device.to_owned(), client_ref: client_ref.clone(), command: *command, phase: Phase::Submitted,
-                detail: "Command submitted; harness execution is not confirmed yet.".into(), output: String::new(), interactive: false };
+                detail: "Command submitted; harness execution is not confirmed yet.".into(), output: String::new(), interactive: false, can_reload_now: false };
             let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before: reload_before.first().copied(), birth: current_birth(), panel: false })?;
             anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &saved, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
             let write = match (&opencode_pick, &shell_input) {
                 (Some((model, variant)), _) => {
                     let root = self.app.cas_dir();
                     let agent = opencode_session(root, &self.session_name, self.app.supervisor_name()).ok_or_else(|| anyhow::anyhow!("The supervisor's OpenCode session is not registered yet."))?;
-                    let expires_at = (Utc::now() + OPENCODE_MODEL_REQUEST_TTL).timestamp_millis().max(0) as u64;
+                    let expires_at = (Utc::now() + OPENCODE_REQUEST_TTL).timestamp_millis().max(0) as u64;
                     cas_mux::request_opencode_model(root, &agent, &cas_mux::OpenCodeModelRequest { id: format!("{device}/{client_ref}"), model: model.clone(), variant: variant.clone(), expires_at })?;
                     None
                 }
@@ -1704,6 +1774,17 @@ impl FactoryDaemon {
             let record = &self.supervisor_commands.records[&owner];
             anyhow::ensure!(record.receipt.phase != Phase::Submitted, "This command has already been submitted. Wait for its outcome; Dismiss cannot cancel it.");
             if record.receipt.phase == Phase::Queued || record.receipt.interactive { self.cancel_held(&owner, ""); }
+            return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: self.supervisor_commands.records[&owner].receipt.clone() });
+        }
+        if request == (Request::Step { key: Key::ReloadNow }) {
+            let record = &self.supervisor_commands.records[&owner];
+            anyhow::ensure!(record.receipt.command == Command::ReloadCassy, "This receipt is not a reload.");
+            if record.receipt.phase == Phase::Queued {
+                anyhow::ensure!(record.receipt.can_reload_now && self.app.mux.supervisor()
+                    .is_some_and(|pane| !pane.has_exited() && supports_opencode_reconnect(self.app.cas_dir(), pane)),
+                    "This supervisor cannot reconnect Cassy in place.");
+                self.submit_queued_command(owner.clone(), None, true);
+            }
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: self.supervisor_commands.records[&owner].receipt.clone() });
         }
         self.advance_queued_command();
@@ -1731,7 +1812,7 @@ impl FactoryDaemon {
                 record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
                 return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: record.receipt.clone() });
             }
-            pane.deliver_user_input(key.bytes(), cas_mux::UserInputKind::Key).await?;
+            pane.deliver_user_input(key.bytes().ok_or_else(|| anyhow::anyhow!("Not a chooser key"))?, cas_mux::UserInputKind::Key).await?;
             record.before = current;
             record.started = Instant::now();
             record.last_key = Some(key);
@@ -1800,7 +1881,7 @@ impl FactoryDaemon {
             } else if record.receipt.command == Command::Usage && record.last_key.is_none()
                 && let Some(reading) = dirs::home_dir().and_then(|home| hooks().record_grok_usage(&home, &current, chrono::Local::now())) {
                 // Grok prints plan usage nowhere else: the panel is read, then closed here.
-                pane.deliver_user_input(Key::Cancel.bytes(), cas_mux::UserInputKind::Key).await?;
+                pane.deliver_user_input(b"\x1b", cas_mux::UserInputKind::Key).await?;
                 record.before = current;
                 record.started = Instant::now();
                 record.last_key = Some(Key::Cancel);

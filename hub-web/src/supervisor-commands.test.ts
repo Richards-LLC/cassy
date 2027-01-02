@@ -573,6 +573,23 @@ describe("supervisor command receipts", () => {
     expect(document.activeElement).toBe(parent.querySelector("summary"));
   });
 
+  it("sends Reload now for the queued OpenCode receipt that offers it", async () => {
+    const send = vi.fn().mockReturnValue(true);
+    const session = new SupervisorCommandSession({ unavailable: () => undefined, control: async () => {}, send, changed: () => {} });
+    await session.run("mcp", false);
+    const ref = [...session.receipts.keys()][0]!;
+    const queued: CommandReceipt = { client_ref: ref, command: "mcp", phase: "queued", can_reload_now: true,
+      detail: "The supervisor's turn has not ended.", output: "", interactive: false };
+    session.receive(queued);
+    let sent: Promise<void> | undefined;
+    const row = commandReceiptNode(queued, key => { sent = session.step(ref, key); });
+    expect(row.textContent).toContain(queued.detail);
+    row.querySelector("button")!.click();
+    await sent;
+    expect(send).toHaveBeenLastCalledWith({ SupervisorCommandStep: { client_ref: ref, key: "reload_now" } });
+    session.receive({ ...queued, phase: "observed" });
+  });
+
   it("keeps a held Reload Cassy's own status through a reconnecting status read (cas-6b21)", async () => {
     vi.useFakeTimers();
     try {

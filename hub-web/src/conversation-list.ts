@@ -9,7 +9,7 @@ import { plainTextMarkdown } from "./markdown-renderer";
 import { providerAvatarMarkup } from "./provider-mark";
 import { cassyLoadedBadge, supervisorVersion } from "./machine-version";
 import type { BuildWord } from "./project-lanes";
-import { confirmText, reloadWaitNode, type CommandReceipt } from "./supervisor-commands";
+import { canReloadNow, confirmText, reloadWaitNode, type CommandReceipt } from "./supervisor-commands";
 import type { CommandEntry } from "./supervisor-control-model";
 import type { ProjectStatusLine } from "./progress-model";
 
@@ -52,6 +52,8 @@ export interface ConversationRow {
   buildWord?: BuildWord;
   machineOff?: boolean;
   reloadReceipt?: CommandReceipt;
+  queuedReloadReason?: string;
+  queuedReloadRequiresRestart?: boolean;
   reloadPending?: boolean;
   reloadUnavailable?: string;
   reloadCommand?: CommandEntry;
@@ -386,13 +388,16 @@ export class ConversationList {
         if (!confirming) this.reloadConfirming.delete(row.key);
         const direct = control.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!;
         const confirm = control.querySelector<HTMLButtonElement>('[data-reload-cassy="confirm"]')!;
-        direct.hidden = !showReload;
+        const automatic = !pending && row.queuedReloadReason;
+        const runNow = canReloadNow(receipt) || Boolean(automatic && !row.queuedReloadRequiresRestart);
+        direct.hidden = !showReload && !runNow;
         confirm.hidden = !confirming;
         control.classList.toggle("confirming", confirming);
-        direct.textContent = confirming ? "Cancel" : "Reload Cassy";
-        direct.disabled = !showReload || Boolean(unavailable || pending);
+        direct.textContent = runNow ? "Reload now" : confirming ? "Cancel" : "Reload Cassy";
+        direct.disabled = direct.hidden || Boolean(unavailable || ((pending || automatic) && !runNow));
         confirm.disabled = !confirming;
         direct.onclick = () => {
+          if (runNow) { reload(row); return; }
           if (confirming) { this.reloadConfirming.delete(row.key); this.repaint(); return; }
           if (asks) { this.reloadConfirming.add(row.key); this.repaint(); return; }
           reload(row);
@@ -401,7 +406,7 @@ export class ConversationList {
         control.setAttribute("aria-label", `Cassy controls for ${row.supervisor} on ${machineName(row.host)}`);
         const status = control.querySelector<HTMLElement>(".conversation-reload-receipt")!;
         status.textContent = confirming ? asks!
-          : receipt ? `${receipt.phase === "observed" ? "" : `${receipt.phase}: `}${receipt.detail}` : row.reloadPending ? "Connecting to reload Cassy…" : !direct.hidden ? unavailable ?? "" : "";
+          : automatic ? `Reload queued: ${automatic}.` : receipt ? `${receipt.phase === "observed" ? "" : `${receipt.phase}: `}${receipt.detail}` : row.reloadPending ? "Connecting to reload Cassy…" : !direct.hidden ? unavailable ?? "" : "";
         if (pending) status.prepend(reloadWaitNode(document));
         status.hidden = !status.textContent;
         control.hidden = direct.hidden && status.hidden;

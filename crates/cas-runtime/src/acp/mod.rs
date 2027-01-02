@@ -136,7 +136,7 @@ pub fn run(options: HostOptions) -> anyhow::Result<()> {
     });
     let prompt = options.prompt.clone();
     let mut host = Host::new(adapter, options, std::env::current_dir()?, Box::new(std::io::stdout()), events);
-    let result = host.open(None).and_then(|()| {
+    let result = host.open_launch_session().and_then(|()| {
         if let Some(prompt) = prompt {
             host.prompt(quoted(prompt))?;
         }
@@ -243,6 +243,13 @@ impl Host {
         Ok(())
     }
 
+    fn open_launch_session(&mut self) -> anyhow::Result<()> {
+        let resume = (self.adapter.cli() == cas_mux::SupervisorCli::OpenCode)
+            .then(|| std::env::var("CAS_OPENCODE_RESUME_SESSION_ID").ok())
+            .flatten().filter(|id| !id.is_empty());
+        self.open(resume)
+    }
+
     /// Start the server and open a session, or `resume` an earlier one.
     fn open(&mut self, resume: Option<String>) -> anyhow::Result<()> {
         self.generation += 1;
@@ -257,9 +264,10 @@ impl Host {
         let mut params = json!({"cwd": self.cwd, "mcpServers": []});
         match resume {
             Some(session) => {
-                params["sessionId"] = session.into();
+                params["sessionId"] = session.as_str().into();
                 client.ask("session/resume", params, OPEN_TIMEOUT).context("the session did not resume")?;
-                self.adapter.session_opened(&self.session.id)?;
+                self.adapter.session_opened(&session)?;
+                self.session.id = session;
                 self.session.offered = None;
             }
             None => {

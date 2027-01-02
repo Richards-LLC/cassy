@@ -157,7 +157,7 @@ impl SupervisorCommand {
     }
 
     pub fn restarts_on_reload(harness: cas_mux::SupervisorCli) -> bool {
-        harness != cas_mux::SupervisorCli::Claude
+        !matches!(harness, cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::OpenCode)
     }
 
     /// What the operator is told before confirming, where it differs by harness.
@@ -167,7 +167,8 @@ impl SupervisorCommand {
         let acp = transport == TransportKind::Acp;
         Some(match (self, harness) {
             (Self::Rewind, _) if acp => return None,
-            (Self::ReloadCassy, cli) if acp || matches!(cli, Codex | OpenCode) => format!("{name} reloads Cassy by restarting its supervisor on the installed build, with a fresh context; workers keep running."),
+            (Self::ReloadCassy, OpenCode) => return None,
+            (Self::ReloadCassy, cli) if acp || cli == Codex => format!("{name} reloads Cassy by restarting its supervisor on the installed build, with a fresh context; workers keep running."),
             (Self::ReloadCassy, Grok) => format!("{name} reloads Cassy by refreshing its MCP servers. If that starts no new Cassy process, its supervisor restarts on the installed build with a fresh context; workers keep running."),
             (Self::ReloadCassy, Agy) => format!("{name} reloads Cassy by restarting its Cassy server from the MCP panel. If that row cannot be selected, its supervisor restarts on the installed build with a fresh context; workers keep running."),
             (Self::Rewind, Claude) => format!("Rewind opens {name}'s rewind menu. Its options choose whether the conversation, the code or both go back to the message you pick."),
@@ -225,12 +226,13 @@ impl SupervisorCommand {
 /// Closes the one native picker Commander still opens (Rewind); never a general keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SupervisorCommandKey { Cancel }
+pub enum SupervisorCommandKey { Cancel, ReloadNow }
 
 impl SupervisorCommandKey {
-    pub fn bytes(self) -> &'static [u8] {
+    pub fn bytes(self) -> Option<&'static [u8]> {
         match self {
-            Self::Cancel => b"\x1b",
+            Self::Cancel => Some(b"\x1b"),
+            Self::ReloadNow => None,
         }
     }
 }
@@ -265,6 +267,8 @@ pub struct SupervisorCommandReceipt {
     /// Native harness output, redacted and bounded. A chooser is not a model change.
     pub output: String,
     pub interactive: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_reload_now: bool,
 }
 
 /// A daemon process: same-PID reexec keeps both fields; a new launch under a
@@ -321,10 +325,11 @@ mod tests {
             assert_eq!(over_acp.iter().filter(|entry| !entry.available).map(|entry| entry.id).collect::<Vec<_>>(), [SupervisorCommand::Rewind]);
         }
         let entry = |cli, id| entries(cli).into_iter().find(|entry| entry.id == id).unwrap();
-        for cli in [Codex, Grok, Agy, OpenCode] {
+        for cli in [Codex, Grok, Agy] {
             assert!(entry(cli, SupervisorCommand::ReloadCassy).destructive, "{cli:?} may restart its supervisor to reload");
         }
         assert!(!entry(Claude, SupervisorCommand::ReloadCassy).destructive);
+        assert!(!entry(OpenCode, SupervisorCommand::ReloadCassy).destructive);
         assert!([Claude, Grok, Agy, OpenCode].into_iter().all(|cli| entry(cli, SupervisorCommand::Rewind).destructive));
         assert!(entry(Agy, SupervisorCommand::Rewind).confirm.is_some_and(|text| text.contains("reverts the file changes")));
         assert!(entry(Grok, SupervisorCommand::Rewind).confirm.is_some_and(|text| !text.contains("file")));

@@ -1524,8 +1524,7 @@ models = ["studio/model-c", "bench/org/Model B"]
 /// the restarted supervisor's Cassy server was refused and never registered.
 #[tokio::test(flavor = "current_thread")]
 pub async fn a_restarted_opencode_supervisor_replaces_the_one_it_killed() {
-    use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
-    use cas_types::AgentStatus::Active;
+    use super::super::supervisor_single_turn_tests::fixture_child;
     use std::os::unix::fs::PermissionsExt;
 
     if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::a_restarted_opencode_supervisor_replaces_the_one_it_killed") { return; }
@@ -1537,12 +1536,22 @@ pub async fn a_restarted_opencode_supervisor_replaces_the_one_it_killed() {
         ("opencode", r#"[ "$1" = models ] && { echo qwencloud/qwen3.8-max; exit 0; }
 [ "$1" = debug ] && { echo '[]'; exit 0; }
 for flag; do [ "$flag" = --cassy-flag-check ] && { echo "Unrecognized flag: $flag" >&2; exit 1; }; done
+printf '%s\n' "$CAS_SESSION_ID" "$CAS_OPENCODE_SESSION_ID" "$@" > "$CAS_ROOT/launch"
 exec /bin/sleep 30"#),
     ] {
         std::fs::write(bin.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     env.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+
+    for automatic in [true, false] {
+        legacy_opencode_reload(automatic).await;
+    }
+}
+
+async fn legacy_opencode_reload(automatic: bool) {
+    use super::super::supervisor_single_turn_tests::fixture_for;
+    use cas_types::AgentStatus::Active;
 
     let cli = cas_mux::SupervisorCli::OpenCode;
     let (root, mut daemon) = fixture_for(cli).await;
@@ -1561,13 +1570,68 @@ exec /bin/sleep 30"#),
     });
     // The row the running supervisor's own server wrote.
     let store = crate::store::open_agent_store(&cas).unwrap();
-    let mut running = cas_types::Agent::new_with_role("killed".into(), name.clone(), cas_types::AgentRole::Supervisor);
-    running.factory_session = Some(daemon.session_name.clone());
+    let own = "single-sup";
+    let mut running = store.get(own).unwrap();
     running.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
-    store.register(&running).unwrap();
-    daemon.app.restart_supervisor_pane("replacement").unwrap();
+    store.update(&running).unwrap();
+    std::fs::write(cas.join("config.toml"), "[harness.opencode]\ntransport = 'pty'\n").unwrap();
+    daemon.app.mux.supervisor().unwrap().set_harness_session_id(own);
+    let path = cas_mux::opencode_session_state_path(&cas, own);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // Exactly the fields written by the pre-reconnect plugin on an adopted pane.
+    let mut state = serde_json::json!({
+        "schema_version": 1, "directory": root.path(), "cas_session_id": own,
+        "opencode_session_id": "ses_after_clear", "liveness": "busy",
+        "last_event_at": Utc::now().timestamp_millis(),
+    });
+    std::fs::write(&path, state.to_string()).unwrap();
+    let request = path.with_extension("reload-request.json");
+    daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc┃\r\n┃ Cassy-Supervisor · OpenCode over ACP\r\n╹▀▀".as_bytes()).unwrap();
+    daemon.restore_supervisor_commands().unwrap();
+    // The build scan already found an update.
+    daemon.supervisor_commands.auto_reload.lagging = Some("new-build".into());
+    daemon.supervisor_commands.auto_reload.scanned = Some(Instant::now());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while daemon.supervisor_commands.auto_reload.waiting.is_none() {
+            daemon.advance_auto_reload();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("the active turn holds the legacy upgrade");
+    assert!(daemon.build_session_state().queued_reload_requires_restart);
+    if !automatic {
+        let owner = MessageAttribution { operator_verified: true, device_id: Some("phone".into()), ..Default::default() };
+        let run = Request::Run { command: Command::ReloadCassy, confirmed: true };
+        let receipt = daemon.dispatch_supervisor_command(run, "legacy".into(), owner).await.unwrap();
+        assert!(matches!(receipt, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued && !receipt.can_reload_now));
+    }
+    assert!(daemon.supervisor_commands.restart.is_none());
+    state["liveness"] = serde_json::json!("idle");
+    std::fs::write(&path, state.to_string()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while daemon.supervisor_commands.restart.is_none() {
+            if automatic { daemon.advance_auto_reload(); } else { daemon.advance_queued_command(); }
+            assert!(!request.exists(), "the old plugin cannot read reconnect requests");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("the first idle turn restarts the old plugin");
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while daemon.supervisor_commands.restart.is_some() {
+            let (_, events) = daemon.app.mux.poll_batch();
+            for event in events { daemon.handle_mux_event(event).await; }
+            daemon.advance_supervisor_restart().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("the replacement supervisor starts");
 
     let session = daemon.app.mux.get(&name).unwrap().harness_session_id().unwrap();
+    let args = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(cas.join("launch")) && text.contains("--session\nses_after_clear") { break text; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("restart uses the conversation selected after /clear");
+    assert!(args.starts_with(&format!("{session}\nses_after_clear\n")));
+    assert_ne!(session, own);
     let live: Vec<_> = store.list(Some(Active)).unwrap()
         .into_iter().filter(|agent| agent.name == name).map(|agent| (agent.id, agent.machine_id)).collect();
     assert_eq!(live, [(session, None)], "a named machine would refuse the new server its own row");

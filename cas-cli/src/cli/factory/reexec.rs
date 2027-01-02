@@ -456,6 +456,8 @@ mod tests {
             let welcome = DaemonMessage::Welcome {
                 session_name: session.into(),
                 state: SessionState {
+                    queued_reload_reason: None,
+                    queued_reload_requires_restart: false,
                     focused_pane: None,
                     panes: vec![],
                     epic_id: None,

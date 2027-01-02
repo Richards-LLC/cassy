@@ -154,6 +154,8 @@ async fn h2_ws_04_cli_revocation_disconnects_a_running_hub_socket() {
         let welcome = DaemonMessage::Welcome {
             session_name: "factory-a".into(),
             state: SessionState {
+                queued_reload_reason: None,
+                queued_reload_requires_restart: false,
                 focused_pane: None,
                 panes: vec![],
                 epic_id: None,

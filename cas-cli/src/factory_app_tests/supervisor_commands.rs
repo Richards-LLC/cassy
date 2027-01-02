@@ -48,6 +48,53 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
         daemon.app.mux.get_mut(&name).unwrap().feed(prompt.as_bytes()).unwrap();
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         let run = Request::Run { command, confirmed: false };
+        if cli == cas_mux::SupervisorCli::OpenCode {
+            let own = "single-sup";
+            daemon.app.mux.supervisor().unwrap().set_harness_session_id(own);
+            let cas = daemon.app.cas_dir().to_path_buf();
+            let state_path = cas_mux::opencode_session_state_path(&cas, own);
+            let request = state_path.with_extension("reload-request.json");
+            let mut state = cas_mux::OpenCodeSessionState::new(own, root.path().to_string_lossy());
+            state.reload_supported = true;
+            state.liveness = cas_mux::OpenCodeLiveness::Busy;
+            state.last_event_at = Utc::now().timestamp_millis() as u64;
+            cas_mux::persist_opencode_session_state(&state_path, &state).unwrap();
+            let old = process();
+            record(&daemon, old.0.id(), Some("9.99.1"));
+            daemon.advance_queued_command();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while daemon.supervisor_commands.auto_reload.waiting.is_none() {
+                    daemon.advance_auto_reload();
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.expect("OpenCode detects the installed build during the active turn");
+            assert!(daemon.supervisor_commands.auto_reload.waiting.unwrap().contains("turn"));
+            assert!(!request.exists());
+            daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc┃\r\n┃ Cassy-Supervisor · OpenCode over ACP\r\n╹▀▀".as_bytes()).unwrap();
+            state.liveness = cas_mux::OpenCodeLiveness::Idle;
+            cas_mux::persist_opencode_session_state(&state_path, &state).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !request.exists() {
+                    daemon.advance_auto_reload();
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.expect("the first quiet turn requests a plugin reconnect");
+            assert!(daemon.supervisor_commands.auto_reload.waiting.is_none());
+            std::fs::remove_file(&request).unwrap();
+            state.liveness = cas_mux::OpenCodeLiveness::Busy;
+            cas_mux::persist_opencode_session_state(&state_path, &state).unwrap();
+            let receipt = daemon.dispatch_supervisor_command(run, "reload".into(), owner.clone()).await.unwrap();
+            assert!(matches!(receipt, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued && receipt.can_reload_now));
+            let step = Request::Step { key: crate::ui::factory::supervisor_commands::SupervisorCommandKey::ReloadNow };
+            daemon.dispatch_supervisor_command(step.clone(), "reload".into(), owner.clone()).await.unwrap();
+            assert!(request.exists());
+            std::fs::remove_file(&request).unwrap();
+            daemon.dispatch_supervisor_command(step, "reload".into(), owner.clone()).await.unwrap();
+            assert!(!request.exists(), "a repeated click never reconnects twice");
+            assert!(daemon.supervisor_commands.restart.is_none());
+            assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
+            continue;
+        }
         if cli != cas_mux::SupervisorCli::Claude {
             // Codex, Grok and agy may restart their supervisor, so they are confirmed first; others are unsupported.
             let error = daemon.dispatch_supervisor_command(run, "reload".into(), owner.clone()).await.unwrap_err();

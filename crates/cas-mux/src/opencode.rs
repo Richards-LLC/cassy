@@ -292,6 +292,21 @@ pub(crate) fn opencode_acp_session_path(cas_root: &Path, cas_session_id: &str) -
     opencode_session_state_path(cas_root, cas_session_id).with_extension("acp-session")
 }
 
+/// ACP publishes its authoritative ID before the first prompt. On the TUI the
+/// plugin follows /clear, so its latest state takes precedence over the launch ID.
+pub(crate) fn previous_conversation(root: &Path, own: &str, transport: crate::transport::TransportKind) -> Option<String> {
+    if transport == crate::transport::TransportKind::Acp {
+        return fs::read_to_string(opencode_acp_session_path(root, own)).ok()
+            .map(|id| id.trim().to_owned()).filter(|id| id.starts_with("ses_"));
+    }
+    load_opencode_session_state(&opencode_session_state_path(root, own)).ok()
+        .and_then(|state| state.opencode_session_id)
+}
+
+pub fn request_opencode_reload(root: &Path, own: &str, expires_at: i64) -> std::io::Result<()> {
+    write_json(&opencode_session_state_path(root, own).with_extension("reload-request.json"), &expires_at)
+}
+
 /// A stable filesystem location for one Cassy/OpenCode session's state.
 pub fn opencode_session_state_path(cas_root: &Path, cas_session_id: &str) -> PathBuf {
     cas_root
@@ -340,6 +355,9 @@ pub struct OpenCodeSessionState {
     /// The worker's `OPENCODE_DB`, which its export must read too.
     #[serde(default)]
     pub database: Option<String>,
+    /// Advertised by the running plugin when it can consume reconnect requests.
+    #[serde(default)]
+    pub reload_supported: bool,
     pub liveness: OpenCodeLiveness,
     pub last_event_at: u64,
     pub last_activity_at: Option<u64>,
@@ -355,6 +373,7 @@ impl OpenCodeSessionState {
             opencode_session_id: None,
             directory: directory.into(),
             database: None,
+            reload_supported: false,
             liveness: OpenCodeLiveness::Unknown,
             last_event_at: 0,
             last_activity_at: None,
@@ -636,6 +655,7 @@ mod tests {
         let _ = fs::remove_dir_all(&temp);
         let path = opencode_session_state_path(&temp, "cas-1");
         let state = OpenCodeSessionState::new("cas-1", "/tmp/project");
+        assert!(!state.reload_supported, "only the live plugin advertises reconnect");
         persist_opencode_session_state(&path, &state).unwrap();
         assert_eq!(load_opencode_session_state(&path).unwrap(), state);
         let _ = fs::remove_dir_all(temp);

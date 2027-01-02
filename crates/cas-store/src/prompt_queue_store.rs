@@ -625,6 +625,14 @@ pub struct UndeliveredLifecycleRelay {
     pub operator_alert_id: Option<i64>,
 }
 
+impl UndeliveredLifecycleRelay {
+    /// Durable notification ID printed for acknowledgement, from the numeric
+    /// suffix of `source`. CI and other keyed relays have none.
+    pub fn notification_id(&self) -> Option<i64> {
+        self.source.rsplit(':').next()?.parse().ok()
+    }
+}
+
 /// A pending queue row that has spent real transport attempts (cas-94a1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetriedPrompt {

@@ -567,7 +567,8 @@ async fn replay_premerge_rejection(transactional: bool) {
                 //     and D3 delta verdict checks must tolerate D2's absolute artifact path.
                 std::fs::remove_file(&sql_path).unwrap();
                 std::fs::remove_file(&other_path).unwrap();
-                decide("approach: simplify — replace SQL artifact with code fix in work.txt").await.unwrap();
+                assert_eq!(stored_d2.rejection.stands, Some(false));
+                decide(&format!("approach: simplify\ncandidate: {source}\nworker: {}\nsource: work.txt\ncorrection: replace SQL with code\nrationale: preserve tenant scope", worker.name)).await.unwrap();
                 run(repo, &["checkout", "-q", "factory/w"]);
                 let c2 = commit_file(repo, "work.txt", "delivery\nrepaired in c2\n", "replace abandoned sql artifact");
                 run(repo, &["checkout", "-q", "--detach", &c2]);

@@ -13,6 +13,7 @@ mod remote_run_guard;
 mod reviews;
 mod ripple_path_scope;
 mod role_tool_gates;
+mod root_scan_guard;
 mod send_message_policy;
 mod session_title;
 mod slack_transport;

@@ -1271,7 +1271,9 @@ pub(super) fn execute_team_memories(
         anyhow::anyhow!("No team configured. Run `cas cloud team set <uuid>` first.")
     })?;
     if !args.dry_run {
-        let summary = super::execute_team_only_pull_with_output(args.full, cli, cas_root, true)?;
+        let summary = super::execute_team_only_pull_with_output(
+            &super::CloudPullArgs::everything(args.full), cli, cas_root, true,
+        )?;
         return super::require_complete_pull(&summary);
     }
 

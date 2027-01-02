@@ -53,6 +53,7 @@ pub use maintenance::{QueueRebuildRow, QueueRebuildStatus};
 pub use revisions::{PulledBase, TaskRows};
 pub use team_delivery::TeamOwnedCleanupRow;
 pub use team_backfill::TeamBackfillRow;
+pub use stats::WaitingEdit;
 pub use types::{
     EntityType, PendingByType, QueueHealth, QueueStats, QueuedSync, SyncConflictRecord,
     SyncOperation,
@@ -103,6 +104,28 @@ impl SyncQueue {
             conn: Mutex::new(conn),
             cas_dir: cas_dir.to_path_buf(),
         })
+    }
+
+    /// Open the queue to read it only. A store that has never synced has no queue
+    /// tables yet: it reads as an empty queue, held in memory, and stays as it is.
+    pub fn open_for_preview(cas_dir: &Path) -> Result<Self, CasError> {
+        let queue = Self::open_read_only(cas_dir)?;
+        let synced: bool = queue.conn.lock().unwrap().query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_queue')",
+            [],
+            |row| row.get(0),
+        )?;
+        if synced {
+            return Ok(queue);
+        }
+        let empty = Self {
+            conn: Mutex::new(Connection::open_in_memory()?),
+            cas_dir: cas_dir.to_path_buf(),
+        };
+        empty.init()?;
+        // Queue queries look up the local status of a queued task.
+        empty.conn.lock().unwrap().execute_batch("CREATE TABLE IF NOT EXISTS tasks (id TEXT, status TEXT)")?;
+        Ok(empty)
     }
 
     /// Reach the queue's own connection, to make one of its statements fail.

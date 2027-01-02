@@ -86,6 +86,11 @@ pub struct SqliteSpecStore {
 }
 
 impl SqliteSpecStore {
+    /// A store on an existing connection, which may be read-only. Runs no DDL.
+    pub fn with_connection(conn: Arc<Mutex<Connection>>) -> Self {
+        Self { conn }
+    }
+
     /// Open or create a SQLite spec store
     pub fn open(cas_dir: &Path) -> Result<Self> {
         let db_path = cas_dir.join("cas.db");

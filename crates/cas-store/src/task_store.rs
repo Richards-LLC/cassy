@@ -235,6 +235,48 @@ const TASK_HEADS_SELECT: &str = "SELECT id, title, '', '', '', '',
      '', execution_note, share, depth, terminal_outcome, origin_project, delivery_mode, risk, proof_targets, door, review_dispatch_id
      FROM tasks";
 
+/// Whether `update_from_sync` refuses to replace `expected` with the pulled
+/// `task`. A pull preview asks the same question on a read-only connection.
+pub fn sync_write_refused(conn: &Connection, task: &Task, expected: &Task) -> Result<bool> {
+    if !task.lifecycle_matches(expected) {
+        let restores_same_park = expected.status == TaskStatus::Open
+            && task.status == TaskStatus::AwaitingMerge
+            && task.same_parked_source(expected)
+            && task.origin_project == expected.origin_project
+            && task.deliverables.work_target.as_ref()
+                .zip(expected.deliverables.work_target.as_ref())
+                .is_some_and(|(new, old)| new.repo_selector == old.repo_selector)
+            && !task.pending_verification
+            && task.deliverables.premerge_approval.is_none()
+            && task.deliverables.merge_ci_admission.is_none()
+            && task.deliverables.green_merge_commit.is_none();
+        if crate::delivery_store::delivery_owns_sync_transition(conn, &task.id, restores_same_park)? {
+            return Ok(true);
+        }
+    }
+    // A replica can upload a stale Open/assignee with a newer
+    // whole-row clock. That clock does not authorize undoing
+    // a live owner's assigned execution. A supervisor may restore status
+    // after a blocked yield without reclaiming the lease. Protect
+    // that intent independently of the lease.
+    // Stale/shutdown or absent owners remain recoverable by peers.
+    // Terminal owner updates and ordinary local resets remain
+    // permitted.
+    if expected.status == TaskStatus::InProgress
+        && expected.assignee.as_deref().is_some_and(|name| !name.trim().is_empty())
+        && !task.is_terminal()
+        && (task.status == TaskStatus::Open || task.assignee != expected.assignee)
+    {
+        return Ok(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM agents
+             WHERE (id = ?1 OR name = ?1) AND status IN ('active', 'idle'))",
+            params![expected.assignee.as_deref()],
+            |row| row.get(0),
+        )?);
+    }
+    Ok(false)
+}
+
 impl SqliteTaskStore {
     /// A task store on an existing connection, e.g. a
     /// [`crate::shared_db::dedicated_connection`] (cas-ee9ab). Never runs DDL
@@ -340,46 +382,8 @@ impl SqliteTaskStore {
                 {
                     return Ok(None);
                 }
-                if from_sync && !task.lifecycle_matches(expected) {
-                    let restores_same_park = expected.status == TaskStatus::Open
-                        && task.status == TaskStatus::AwaitingMerge
-                        && task.same_parked_source(expected)
-                        && task.origin_project == expected.origin_project
-                        && task.deliverables.work_target.as_ref()
-                            .zip(expected.deliverables.work_target.as_ref())
-                            .is_some_and(|(new, old)| new.repo_selector == old.repo_selector)
-                        && !task.pending_verification
-                        && task.deliverables.premerge_approval.is_none()
-                        && task.deliverables.merge_ci_admission.is_none()
-                        && task.deliverables.green_merge_commit.is_none();
-                    if crate::delivery_store::delivery_owns_sync_transition(
-                        &tx, &task.id, restores_same_park,
-                    )? {
-                        return Ok(None);
-                    }
-                }
-                // A replica can upload a stale Open/assignee with a newer
-                // whole-row clock. That clock does not authorize undoing a
-                // a live owner's assigned execution. A supervisor may restore status
-                // after a blocked yield without reclaiming the lease. Protect
-                // that intent in this transaction independently of the lease.
-                // Stale/shutdown or absent owners remain recoverable by peers.
-                // Terminal owner updates and ordinary local resets remain
-                // permitted.
-                if from_sync && expected.status == TaskStatus::InProgress
-                    && expected.assignee.as_deref().is_some_and(|name| !name.trim().is_empty())
-                    && !task.is_terminal()
-                    && (task.status == TaskStatus::Open || task.assignee != expected.assignee)
-                {
-                    let owner_alive: bool = tx.query_row(
-                        "SELECT EXISTS (SELECT 1 FROM agents
-                         WHERE (id = ?1 OR name = ?1) AND status IN ('active', 'idle'))",
-                        params![expected.assignee.as_deref()],
-                        |row| row.get(0),
-                    )?;
-                    if owner_alive {
-                        return Ok(None);
-                    }
+                if from_sync && sync_write_refused(&tx, task, expected)? {
+                    return Ok(None);
                 }
             }
             // The row is the expected one and this transaction holds the write

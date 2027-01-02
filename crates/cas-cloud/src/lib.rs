@@ -148,7 +148,8 @@ pub use sync_queue::{
 pub use syncer::{
     CloudSyncer, CloudSyncerConfig, ConflictAction, ConflictResolution, KNOWLEDGE_ENTITY,
     KnowledgePageRecord, KnowledgePullReport, MemoryChange, MemoryMutation,
-    MemoryMutationOutcome, MemorySyncOutcome, PushBacklog, PushPlan, PushScope, SyncConflict,
+    MemoryMutationOutcome, MemorySyncOutcome, PullOnly, PullOutcome, PullPreview, PullPreviewCopy,
+    PullPreviewRow, PushBacklog, PushPlan, PushScope, SyncConflict,
     SyncResult, SyncWarningSummary, TaskStatusTransition, TeamProject,
     TeamProjectsResponse, VersionedMemorySync, collect_sync_warnings, entity_matches_project,
     knowledge_share_scope, push_reason_hint, push_rejection_is_retryable, set_client_build,

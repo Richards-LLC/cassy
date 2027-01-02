@@ -3,7 +3,7 @@ use std::{path::Path, time::Instant};
 use chrono::{DateTime, Utc};
 
 use super::{
-    CloudSyncer, ConflictAction, ConflictResolution, PullResponse, SyncResult, TeamPullResponse, UpsertResult,
+    CloudSyncer, ConflictAction, ConflictResolution, PullOnly, PullResponse, SyncResult, TeamPullResponse, UpsertResult,
 };
 use cas_store::wait_budget;
 
@@ -17,9 +17,11 @@ use crate::store::{
 use crate::types::{CommitLink, Entry, Event, FileChange, Prompt, Rule, Session, Skill, Spec, Task};
 
 mod dependencies;
+mod preview;
 mod scope;
 mod tasks;
 
+pub use preview::{PullOutcome, PullPreview, PullPreviewCopy, PullPreviewRow};
 pub use scope::{
     SyncWarningSummary, collect_sync_warnings, contains_proposal_provenance_marker,
     deserialize_pulled_entity, entity_matches_project, record_pulled_accepted_proposal,
@@ -139,6 +141,10 @@ fn is_ours(row_origin: Option<&str>, current_project_id: &str) -> bool {
     row_origin.is_some_and(|origin| project_ids_match(origin, current_project_id))
 }
 
+fn rule_time(rule: &Rule) -> DateTime<Utc> {
+    rule.last_accessed.unwrap_or(rule.created)
+}
+
 /// How [`unsaved_row_error`] calls a row that carries a Cloud revision.
 fn row_kind(entity: EntityType) -> &'static str {
     match entity {
@@ -237,6 +243,10 @@ fn unsaved_event_error(id: i64, error: &dyn std::fmt::Display) -> String {
 /// Metadata key of a team scope's last completed pull (cas-53d5).
 fn team_pull_watermark_key(team_id: &str, project_id: &str) -> String {
     format!("last_team_pull_at_{team_id}_{project_id}")
+}
+
+fn quarantine_reconsidered_key(team_id: &str, project_id: &str) -> String {
+    format!("team_pull_quarantine_reconsidered_v1_{team_id}_{project_id}")
 }
 
 /// Read the cloud mutation timestamp carried by a pulled entry.
@@ -703,6 +713,109 @@ impl CloudSyncer {
         }
     }
 
+    /// Whether this pull covers `collection`; see [`CloudSyncerConfig::pull_only`].
+    ///
+    /// [`CloudSyncerConfig::pull_only`]: super::CloudSyncerConfig::pull_only
+    fn pulls(&self, collection: PullOnly) -> bool {
+        self.config.pull_only.is_none_or(|only| only == collection)
+    }
+
+    /// Whether a rejected park or close needs every task row, not only the
+    /// ones after the pull position.
+    fn replays_tasks(&self, team_id: Option<&str>, project_id: &str) -> Result<bool, CasError> {
+        Ok(self.pulls(PullOnly::Tasks)
+            && self
+                .queue
+                .revision_conflicts(EntityType::Task, team_id, project_id, self.config.max_retries)?
+                .iter()
+                .any(|(_, replay)| *replay))
+    }
+
+    /// Whether the one-time team recheck of quarantined tasks is still due.
+    fn reconsiders_quarantine(&self, reconsidered_key: &str) -> Result<bool, CasError> {
+        Ok(self.pulls(PullOnly::Tasks)
+            && self.queue.get_metadata(reconsidered_key)?.is_none()
+            && self.queue.quarantined_count(EntityType::Task.as_str())? > 0)
+    }
+
+    fn fetch_personal_pull(&self, since: Option<&str>) -> Result<(PullResponse, String), CasError> {
+        let mut params = Vec::new();
+        if let Some(since) = since {
+            params.push(format!("since={since}"));
+        }
+        if let Some(only) = self.config.pull_only {
+            params.push(format!("types={}", only.as_str()));
+        }
+        let (raw_body, project_id) = self.fetch_pull_json(None, &params)?;
+        let mut body: PullResponse = serde_json::from_value(raw_body)
+            .map_err(|e| CasError::Other(format!("Failed to parse response: {e}")))?;
+        if let Some(only) = self.config.pull_only {
+            body.keep_only(only);
+        }
+        Ok((body, project_id))
+    }
+
+    fn fetch_team_pull(
+        &self,
+        team_id: &str,
+        project_id: &str,
+        since: Option<&str>,
+    ) -> Result<TeamPullResponse, CasError> {
+        let token = self
+            .cloud_config
+            .token
+            .as_ref()
+            .ok_or_else(|| CasError::Other("Not logged in".to_string()))?;
+        let mut pull_url = format!(
+            "{}/api/teams/{}/sync/pull",
+            self.cloud_config.endpoint, team_id
+        );
+        let mut params = Vec::new();
+        if let Some(since) = since {
+            params.push(format!("since={since}"));
+        }
+        if let Some(only) = self.config.pull_only {
+            params.push(format!("types={}", only.as_str()));
+        }
+        params.push(format!("project_id={}", project_id.replace('/', "%2F")));
+        if !params.is_empty() {
+            pull_url = format!("{pull_url}?{}", params.join("&"));
+        }
+
+        // Retry only the refused GET, before applying rows or moving the cursor.
+        let request = ureq::get(&pull_url).set("Authorization", &format!("Bearer {token}"));
+        let response = crate::rate_limit::call_with_budget(self.config.timeout, |left| {
+            request.clone().timeout(left).call()
+        });
+
+        let mut body: TeamPullResponse = match response {
+            Ok(resp) => resp
+                .into_json()
+                .map_err(|e| CasError::Other(format!("Failed to parse team pull response: {e}")))?,
+            Err(ureq::Error::Status(code, resp)) => {
+                let body = resp.into_string().unwrap_or_default();
+                return Err(CasError::Other(format!(
+                    "Team pull failed with status {code}: {body}"
+                )));
+            }
+            Err(ureq::Error::Transport(e)) => {
+                return Err(CasError::Other(format!("Network error: {e}")));
+            }
+        };
+        if let Some(only) = self.config.pull_only {
+            body.keep_only(only);
+        }
+        Ok(body)
+    }
+
+    fn report_peer_closes(&self, task_store: &dyn TaskStore, result: &mut SyncResult) {
+        if let Err(error) = self.report_guarded_peer_closes(task_store, result) {
+            result
+                .errors
+                .push(format!("Could not report guarded peer closes: {error}"));
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn pull(
         &self,
@@ -774,24 +887,16 @@ impl CloudSyncer {
         self.refresh_project_alias_record();
 
         if decided.is_none() {
-            let replays = self.queue.revision_conflicts(
-                EntityType::Task, None, &self.personal_push_project_id()?, self.config.max_retries,
-            )?;
+            let replays = self.replays_tasks(None, &self.personal_push_project_id()?)?;
             let had_position = self.queue.get_metadata("last_pull_at")?.is_some();
-            *decided = Some((replays.iter().any(|(_, replay)| *replay), had_position));
+            *decided = Some((self.config.pull_full || replays, had_position));
         }
         let (everything, had_position) = decided.unwrap_or_default();
         // Get last pull timestamp
         let since = if everything { None } else { self.queue.get_metadata("last_pull_at")? };
         let asked = if since.is_none() { self.queue.refused_task_statuses(None)? } else { Default::default() };
 
-        let mut params = Vec::new();
-        if let Some(since) = &since {
-            params.push(format!("since={since}"));
-        }
-        let (raw_body, project_id) = self.fetch_pull_json(None, &params)?;
-        let body: PullResponse = serde_json::from_value(raw_body)
-            .map_err(|e| CasError::Other(format!("Failed to parse response: {e}")))?;
+        let (body, project_id) = self.fetch_personal_pull(since.as_deref())?;
         // cas-abad: a team-owned project's personal envelope is empty by
         // design. Applying it is a no-op, and healing local edges against it
         // staged every edge and endpoint task for a personal push the cloud
@@ -852,9 +957,10 @@ impl CloudSyncer {
 
         // A quarantined task must remain unsendable after a team pull too;
         // personal pulls enforce this invariant at their tail.
-        self.reassert_quarantine();
-
-        self.report_task_revision_conflicts(None, current_project_id, &asked, &mut result);
+        if self.pulls(PullOnly::Tasks) {
+            self.reassert_quarantine();
+            self.report_task_revision_conflicts(None, current_project_id, &asked, &mut result);
+        }
 
         // Process rules
         for raw_rule in body.rules.unwrap_or_default() {
@@ -1030,12 +1136,9 @@ impl CloudSyncer {
             ));
         }
 
-        self.reassert_quarantine();
-
-        if let Err(error) = self.report_guarded_peer_closes(task_store, &mut result) {
-            result
-                .errors
-                .push(format!("Could not report guarded peer closes: {error}"));
+        if self.pulls(PullOnly::Tasks) {
+            self.reassert_quarantine();
+            self.report_peer_closes(task_store, &mut result);
         }
         result.duration_ms = start.elapsed().as_millis() as u64;
         Ok(result)
@@ -1257,17 +1360,11 @@ impl CloudSyncer {
     ) -> Result<UpsertResult, CasError> {
         match saving.store.get(&rule.id) {
             Ok(local) => {
-                if strategy.is_some()
-                    && row_origin.is_none()
-                    && !self
-                        .queue
-                        .is_unauthored_pull(EntityType::Rule.as_str(), &rule.id)?
-                {
+                if self.keeps_authored_rule(&rule.id, row_origin, strategy)? {
                     self.keep_local_rule_over_unattributed_row(&rule)?;
                     return Ok(UpsertResult::Skipped("local_conflict"));
                 }
-                let local_time = local.last_accessed.unwrap_or(local.created);
-                let remote_time = rule.last_accessed.unwrap_or(rule.created);
+                let (local_time, remote_time) = (rule_time(&local), rule_time(&rule));
 
                 let strategy = strategy.unwrap_or_default();
                 let differs = serde_json::to_value(&local)? != serde_json::to_value(&rule)?;
@@ -1302,6 +1399,19 @@ impl CloudSyncer {
             }
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Whether a team row without an origin would replace a rule this project
+    /// authored.
+    fn keeps_authored_rule(
+        &self,
+        id: &str,
+        row_origin: Option<&str>,
+        strategy: Option<ConflictResolution>,
+    ) -> Result<bool, CasError> {
+        Ok(strategy.is_some()
+            && row_origin.is_none()
+            && !self.queue.is_unauthored_pull(EntityType::Rule.as_str(), id)?)
     }
 
     /// Journal a team-pulled rule row that was refused because it carries no
@@ -1646,12 +1756,6 @@ impl CloudSyncer {
             }
         }
 
-        let token = self
-            .cloud_config
-            .token
-            .as_ref()
-            .ok_or_else(|| CasError::Other("Not logged in".to_string()))?;
-
         // Get last pull timestamp for this (team_id, project_id) scope.
         // cas-53d5: re-keyed from the old `last_team_pull_at_{team_id}`.
         // Absence of the new-format key is treated as "first sync into
@@ -1664,53 +1768,17 @@ impl CloudSyncer {
         // pulled has a watermark past them, so an incremental pull keeps
         // answering "nothing newer". Re-offer everything once; only hosts
         // with task quarantine entries pay for it.
-        let reconsidered_key =
-            format!("team_pull_quarantine_reconsidered_v1_{team_id}_{project_id}");
+        let reconsidered_key = quarantine_reconsidered_key(team_id, project_id);
         if decided.is_none() {
-            let hidden = self.queue.get_metadata(&reconsidered_key)?.is_none()
-                && self.queue.quarantined_count(EntityType::Task.as_str())? > 0;
-            let replays = self.queue.revision_conflicts(
-                EntityType::Task, Some(team_id), project_id, self.config.max_retries,
-            )?;
-            *decided = Some((hidden || replays.iter().any(|(_, replay)| *replay), hidden));
+            let hidden = self.reconsiders_quarantine(&reconsidered_key)?;
+            let replays = self.replays_tasks(Some(team_id), project_id)?;
+            *decided = Some((self.config.pull_full || hidden || replays, hidden));
         }
         let (everything, reconsider) = decided.unwrap_or_default();
         let since = if everything { None } else { self.queue.get_metadata(&since_key)? };
         let asked = if since.is_none() { self.queue.refused_task_statuses(Some(team_id))? } else { Default::default() };
 
-        let mut pull_url = format!(
-            "{}/api/teams/{}/sync/pull",
-            self.cloud_config.endpoint, team_id
-        );
-        let mut params = Vec::new();
-        if let Some(since) = &since {
-            params.push(format!("since={since}"));
-        }
-        params.push(format!("project_id={}", project_id.replace('/', "%2F")));
-        if !params.is_empty() {
-            pull_url = format!("{pull_url}?{}", params.join("&"));
-        }
-
-        // Retry only the refused GET, before applying rows or moving the cursor.
-        let request = ureq::get(&pull_url).set("Authorization", &format!("Bearer {token}"));
-        let response = crate::rate_limit::call_with_budget(self.config.timeout, |left| {
-            request.clone().timeout(left).call()
-        });
-
-        let body: TeamPullResponse = match response {
-            Ok(resp) => resp
-                .into_json()
-                .map_err(|e| CasError::Other(format!("Failed to parse team pull response: {e}")))?,
-            Err(ureq::Error::Status(code, resp)) => {
-                let body = resp.into_string().unwrap_or_default();
-                return Err(CasError::Other(format!(
-                    "Team pull failed with status {code}: {body}"
-                )));
-            }
-            Err(ureq::Error::Transport(e)) => {
-                return Err(CasError::Other(format!("Network error: {e}")));
-            }
-        };
+        let body = self.fetch_team_pull(team_id, project_id, since.as_deref())?;
 
         // Use configured conflict resolution strategy for team sync
         let strategy = self.config.team_conflict_resolution;
@@ -1795,7 +1863,8 @@ impl CloudSyncer {
             self.apply_pulled_skill(raw_skill, skill_store, current_project_id, Some(strategy), &mut result);
         }
 
-        if let Err(error) = self.recover_team_entry_conflicts(team_id, project_id, store, &mut result)
+        if self.pulls(PullOnly::Entries)
+            && let Err(error) = self.recover_team_entry_conflicts(team_id, project_id, store, &mut result)
         {
             result.errors.push(format!(
                 "Rejected team entries were not all reconciled: {error}; inspect cas cloud queue --verbose"
@@ -1832,11 +1901,9 @@ impl CloudSyncer {
         for conflict in self.take_conflict_log() {
             result.record_conflict_detail(conflict);
         }
-        self.report_task_revision_conflicts(Some(team_id), project_id, &asked, &mut result);
-        if let Err(error) = self.report_guarded_peer_closes(task_store, &mut result) {
-            result
-                .errors
-                .push(format!("Could not report guarded peer closes: {error}"));
+        if self.pulls(PullOnly::Tasks) {
+            self.report_task_revision_conflicts(Some(team_id), project_id, &asked, &mut result);
+            self.report_peer_closes(task_store, &mut result);
         }
         result.duration_ms = start.elapsed().as_millis() as u64;
         Ok(result)
@@ -1942,6 +2009,34 @@ impl CloudSyncer {
         }
     }
 
+    /// Cloud's rows, with id and revision, for the team entry writes it
+    /// rejected. The inner error is a failed read of Cloud.
+    #[allow(clippy::type_complexity)]
+    fn fetch_replayed_entries(
+        &self,
+        team_id: &str,
+        project_id: &str,
+    ) -> Result<Result<Vec<(String, i64, serde_json::Value)>, CasError>, CasError> {
+        let replay: std::collections::HashSet<String> = self
+            .queue
+            .revision_conflicts(EntityType::Entry, Some(team_id), project_id, self.config.max_retries)?
+            .into_iter()
+            .filter_map(|(id, replay)| replay.then_some(id))
+            .collect();
+        if replay.is_empty() {
+            return Ok(Ok(Vec::new()));
+        }
+        Ok(self.fetch_collection_snapshot(Some(team_id), project_id, "entries", None).map(|rows| {
+            rows.into_iter()
+                .filter_map(|raw| {
+                    let id = raw.get("id").and_then(serde_json::Value::as_str)?.to_owned();
+                    let revision = crate::wire_revision(&raw)?;
+                    replay.contains(&id).then_some((id, revision, raw))
+                })
+                .collect()
+        }))
+    }
+
     /// GH #2920: Cloud rejected these team entry writes as revision conflicts,
     /// but the incremental cursor can already be past their rows, so every
     /// pull answers "nothing newer". Read this project's team entries once
@@ -1957,43 +2052,25 @@ impl CloudSyncer {
         result: &mut SyncResult,
     ) -> Result<(), CasError> {
         let max_retries = self.config.max_retries;
-        let replay: std::collections::HashSet<String> = self
-            .queue
-            .revision_conflicts(EntityType::Entry, Some(team_id), project_id, max_retries)?
-            .into_iter()
-            .filter_map(|(id, replay)| replay.then_some(id))
-            .collect();
-        if !replay.is_empty() {
-            match self.fetch_collection_snapshot(Some(team_id), project_id, "entries", None) {
-                Ok(rows) => {
-                    for raw in rows {
-                        let Some(id) = raw.get("id").and_then(serde_json::Value::as_str) else {
-                            continue;
-                        };
-                        let Some(revision) = crate::wire_revision(&raw) else {
-                            continue;
-                        };
-                        if !replay.contains(id) {
-                            continue;
+        match self.fetch_replayed_entries(team_id, project_id)? {
+            Ok(rows) => {
+                for (id, revision, raw) in rows {
+                    match self.queue.revision(EntityType::Entry, &id) {
+                        Ok(base) => {
+                            let rebase = base.is_some_and(|base| base > revision);
+                            self.apply_pulled_entry(
+                                raw, store, Some(team_id), project_id, rebase, result,
+                            );
                         }
-                        let id = id.to_owned();
-                        match self.queue.revision(EntityType::Entry, &id) {
-                            Ok(base) => {
-                                let rebase = base.is_some_and(|base| base > revision);
-                                self.apply_pulled_entry(
-                                    raw, store, Some(team_id), project_id, rebase, result,
-                                );
-                            }
-                            Err(error) => {
-                                result.errors.push(unsaved_row_error("Entry", &id, &error));
-                            }
+                        Err(error) => {
+                            result.errors.push(unsaved_row_error("Entry", &id, &error));
                         }
                     }
                 }
-                Err(error) => result
-                    .errors
-                    .push(format!("Team entry revision recovery could not read Cloud: {error}")),
             }
+            Err(error) => result
+                .errors
+                .push(format!("Team entry revision recovery could not read Cloud: {error}")),
         }
         for (id, _) in self
             .queue

@@ -4,7 +4,7 @@
 //! Each project requires `cas init` before use.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::{
     AgentStore, CodeStore, CommitLinkStore, EntityStore, EventStore, FileChangeStore, LoopStore,
@@ -837,6 +837,53 @@ pub fn open_spec_store(cas_dir: &Path) -> Result<Arc<dyn SpecStore>> {
     let store = SqliteSpecStore::open(cas_dir)?;
     store.init()?;
     Ok(Arc::new(store))
+}
+
+/// The stores that a cloud pull compares with Cloud, opened to read only.
+pub struct ReadOnlyStores {
+    pub entries: Arc<dyn Store>,
+    pub tasks: Arc<dyn TaskStore>,
+    pub rules: Arc<dyn RuleStore>,
+    pub skills: Arc<dyn SkillStore>,
+    pub specs: Arc<dyn SpecStore>,
+    pub prompts: Arc<dyn PromptStore>,
+    pub file_changes: Arc<dyn FileChangeStore>,
+    pub commit_links: Arc<dyn CommitLinkStore>,
+}
+
+/// Open [`ReadOnlyStores`] on one connection that SQLite refuses to write with.
+/// The other openers create tables and backfill rows. Here a table that its
+/// store has not created yet reads as empty, from memory.
+pub fn open_read_only_stores(cas_dir: &Path) -> Result<ReadOnlyStores> {
+    let db = Arc::new(Mutex::new(cas_store::shared_db::open_read_only(&cas_dir.join("cas.db"))?));
+    let has = |table: &str| -> Result<bool> {
+        Ok(db.lock().unwrap().query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [table],
+            |row| row.get(0),
+        )?)
+    };
+    macro_rules! store {
+        ($kind:ident, $table:literal) => {
+            if has($table)? {
+                Arc::new($kind::with_connection(Arc::clone(&db)))
+            } else {
+                let empty = $kind::with_connection(Arc::new(Mutex::new(rusqlite::Connection::open_in_memory()?)));
+                empty.init()?;
+                Arc::new(empty)
+            }
+        };
+    }
+    Ok(ReadOnlyStores {
+        entries: Arc::new(SqliteStore::with_connection(Arc::clone(&db), cas_dir)),
+        tasks: Arc::new(SqliteTaskStore::with_connection(Arc::clone(&db))),
+        rules: Arc::new(SqliteRuleStore::with_connection(Arc::clone(&db))),
+        skills: store!(SqliteSkillStore, "skills"),
+        specs: store!(SqliteSpecStore, "specs"),
+        prompts: store!(SqlitePromptStore, "prompts"),
+        file_changes: store!(SqliteFileChangeStore, "file_changes"),
+        commit_links: store!(SqliteCommitLinkStore, "commit_links"),
+    })
 }
 
 /// Open base rule store. No SyncingRuleStore / SyncQueue.

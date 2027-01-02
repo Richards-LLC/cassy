@@ -74,6 +74,11 @@ pub struct SqliteSkillStore {
 }
 
 impl SqliteSkillStore {
+    /// A store on an existing connection, which may be read-only. Runs no DDL.
+    pub fn with_connection(conn: Arc<Mutex<Connection>>) -> Self {
+        Self { conn, commit_step: None }
+    }
+
     fn insert_version(
         tx: &Transaction<'_>,
         skill_id: &str,

@@ -229,6 +229,48 @@ impl PullRig {
         self.try_pull().unwrap()
     }
 
+    /// Preview the next pull on a queue that cannot be written.
+    pub fn preview(&self) -> crate::syncer::PullPreview {
+        let syncer = crate::syncer::CloudSyncer::new_with_pull_hooks(
+            Arc::new(SyncQueue::open_for_preview(&self.root).unwrap()),
+            self.syncer.cloud_config.clone(),
+            self.syncer.config.clone(),
+            Some((Self::PROJECT.into(), &self.root)),
+            &(),
+        );
+        let stores = crate::store::open_read_only_stores(&self.root).unwrap();
+        syncer.preview_pull(self.team.then_some(Self::TEAM), &stores).unwrap()
+    }
+
+    /// Every row of every table, to show that nothing was written.
+    pub fn contents(&self) -> Vec<String> {
+        let db = rusqlite::Connection::open(self.root.join("cas.db")).unwrap();
+        let tables: Vec<String> = db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let mut contents: Vec<String> = db
+            .prepare("SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master ORDER BY 1")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        for table in tables {
+            let mut rows = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+            let columns = rows.column_count();
+            let mut rows = rows.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                let cells: Vec<_> = (0..columns).map(|i| row.get_ref(i).unwrap()).collect();
+                contents.push(format!("{table}: {cells:?}"));
+            }
+        }
+        contents
+    }
+
     pub fn try_pull(&self) -> Result<SyncResult, crate::error::CasError> {
         use crate::store::*;
         let root = &self.root;

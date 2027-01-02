@@ -9,6 +9,28 @@ use crate::cloud::sync_queue::{
 };
 use crate::error::CasError;
 
+/// A local change that waits in the upload queue.
+#[derive(Debug, Clone)]
+pub struct WaitingEdit {
+    pub entity_type: String,
+    pub entity_id: String,
+    /// Empty for the personal queue.
+    pub team_id: String,
+    /// Why Cloud refused it last.
+    pub reason: Option<String>,
+    pub project_id: Option<String>,
+}
+
+/// Leaves out a personal upload whose edit the team in parameter `team` has.
+fn not_delivered(team: &str) -> String {
+    format!(
+        "NOT (team_id = '' AND EXISTS (SELECT 1 FROM sync_metadata
+            WHERE key = 'team_delivery_ack:' || sync_queue.id
+              AND json_extract(value, '$.team_id') = {team}
+              AND replace(json_extract(value, '$.created_at'), 'Z', '+00:00') = sync_queue.created_at))"
+    )
+}
+
 impl SyncQueue {
     /// Personal rows retained while a project routes team-visible rows only
     /// to its team. Includes retry-exhausted rows so the held count is honest.
@@ -227,6 +249,29 @@ impl SyncQueue {
         )?)
     }
 
+    /// Every queued upload and deletion that the pulled scope (`team`, or
+    /// personal) has not received, by the rule of [`Self::waiting_since`].
+    pub fn waiting_edits(&self, team: Option<&str>) -> Result<Vec<WaitingEdit>, CasError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT entity_type, entity_id, COALESCE(team_id, ''), last_reason,
+                    COALESCE(project_id, CASE WHEN json_valid(payload)
+                        THEN json_extract(payload, '$.origin_project') END)
+             FROM sync_queue WHERE {} ORDER BY id",
+            not_delivered("?1"),
+        ))?;
+        let rows = stmt.query_map(params![team], |row| {
+            Ok(WaitingEdit {
+                entity_type: row.get(0)?,
+                entity_id: row.get(1)?,
+                team_id: row.get(2)?,
+                reason: row.get(3)?,
+                project_id: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// When the newest local edit of this row that the pulled scope (`team`, or
     /// personal) has not received was made; `None` when nothing waits. Counts
     /// uploads that failed, back off or were given up: those edits exist nowhere
@@ -243,12 +288,11 @@ impl SyncQueue {
     ) -> Result<Option<chrono::DateTime<Utc>>, CasError> {
         let conn = self.conn.lock().unwrap();
         let at: Option<String> = conn.query_row(
-            "SELECT MAX(created_at) FROM sync_queue
-             WHERE entity_type = ?1 AND entity_id = ?2 AND operation = 'upsert'
-               AND NOT (team_id = '' AND EXISTS (SELECT 1 FROM sync_metadata
-                   WHERE key = 'team_delivery_ack:' || sync_queue.id
-                     AND json_extract(value, '$.team_id') = ?3
-                     AND replace(json_extract(value, '$.created_at'), 'Z', '+00:00') = sync_queue.created_at))",
+            &format!(
+                "SELECT MAX(created_at) FROM sync_queue
+                 WHERE entity_type = ?1 AND entity_id = ?2 AND operation = 'upsert' AND {}",
+                not_delivered("?3"),
+            ),
             params![entity_type.as_str(), entity_id, team],
             |row| row.get(0),
         )?;

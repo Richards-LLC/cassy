@@ -576,19 +576,11 @@ pub(crate) fn execute_sync_with_output(
             tracing::warn!(%error, "could not read the held queue backlog for the sync summary");
         }
 
+        let pull = CloudPullArgs::everything(args.full);
         let mut pull_summary = if team_linked {
-            execute_team_only_pull_with_output(args.full, cli, cas_root, operation_output)?
+            execute_team_only_pull_with_output(&pull, cli, cas_root, operation_output)?
         } else {
-            execute_pull_with_output(
-                &CloudPullArgs {
-                    entries_only: false,
-                    tasks_only: false,
-                    full: args.full,
-                },
-                cli,
-                cas_root,
-                operation_output,
-            )?
+            execute_pull_with_output(&pull, cli, cas_root, operation_output)?
         };
 
         // A stale-base rejection can be reconciled by this very pull, even

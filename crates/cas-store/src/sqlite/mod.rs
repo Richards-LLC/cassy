@@ -180,6 +180,11 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
+    /// A store on an existing connection, which may be read-only. Runs no DDL.
+    pub fn with_connection(conn: Arc<Mutex<Connection>>, cas_dir: &Path) -> Self {
+        Self { conn, cas_dir: cas_dir.to_path_buf(), origin_project: None, commit_step: None }
+    }
+
     /// Open or create a SQLite store
     pub fn open(cas_dir: &Path) -> Result<Self> {
         Self::open_with_origin_project(cas_dir, None)
@@ -858,6 +863,11 @@ impl SqliteRuleStore {
     fn stakeholder_json(rule: &Rule) -> Result<Option<String>> {
         rule.stakeholder.as_ref().map(serde_json::to_string).transpose()
             .map_err(|e| crate::error::StoreError::Parse(format!("Cannot serialize stakeholder attribution: {e}")))
+    }
+
+    /// A store on an existing connection, which may be read-only. Runs no DDL.
+    pub fn with_connection(conn: Arc<Mutex<Connection>>) -> Self {
+        Self { conn, origin_project: None, commit_step: None }
     }
 
     /// Open or create a SQLite rule store (uses same database as entry store)

@@ -37,15 +37,15 @@ pub(super) fn build(
     events: &[QualityEvent],
     project_events: &[QualityEvent],
     window: Span,
-    (agents, identities): (&[Agent], &[Agent]),
+    (agents, roles): (&[Agent], &BTreeMap<String, AgentRole>),
     waterfall: &Measure<Waterfall>,
 ) -> Detail {
     let delivery_waterfall = measured(delivery::build(root, db, window));
     Detail {
-        phase_boundaries: measured(boundaries(db, events, window, identities, &delivery_waterfall)),
+        phase_boundaries: measured(boundaries(db, events, window, roles, &delivery_waterfall)),
         delivery_waterfall,
         worker_states: measured(worker_states(root, db, events, window, agents)),
-        reminders: measured(reminders(db, events, window, identities)),
+        reminders: measured(reminders(db, events, window, roles)),
         ci_load: measured(ci_load(root, window)),
         review_deliveries: measured(review_deliveries(db, events, window)),
         peer_action: measured(peer_action(db, events, window)),
@@ -71,8 +71,8 @@ fn earliest(map: &mut BTreeMap<String, Time>, key: String, at: Time) {
         .and_modify(|old| *old = (*old).min(at))
         .or_insert(at);
 }
-fn role(agents: &[Agent], id: Option<&String>) -> &'static str {
-    match agents.iter().find(|a| Some(&a.id) == id).map(|a| a.role) {
+fn role(roles: &BTreeMap<String, AgentRole>, id: &str) -> &'static str {
+    match roles.get(id) {
         Some(AgentRole::Worker) => "worker",
         Some(AgentRole::Supervisor) => "supervisor",
         Some(_) => "other",
@@ -144,7 +144,7 @@ fn boundaries(
     db: &Connection,
     events: &[QualityEvent],
     window: Span,
-    agents: &[Agent],
+    roles: &BTreeMap<String, AgentRole>,
     deliveries: &Measure<DeliveryWaterfall>,
 ) -> Result<Boundaries> {
     let mut tasks = BTreeMap::<String, [Option<Time>; 11]>::new();
@@ -200,16 +200,11 @@ fn boundaries(
             Ok(out)
         })(),
     );
-    let workers: BTreeSet<_> = agents
-        .iter()
-        .filter(|a| a.role == AgentRole::Worker)
-        .map(|a| &a.id)
-        .collect();
     let mut first_turn = BTreeMap::new();
     for event in events {
         if let (QualityPayload::Turn { .. }, Some(task), Some(actor)) =
             (&event.payload, &event.task_id, &event.actor)
-            && workers.contains(actor)
+            && roles.get(actor) == Some(&AgentRole::Worker)
         {
             earliest(
                 &mut first_turn,
@@ -709,7 +704,7 @@ fn reminders(
     db: &Connection,
     events: &[QualityEvent],
     window: Span,
-    agents: &[Agent],
+    roles: &BTreeMap<String, AgentRole>,
 ) -> Result<Reminders> {
     let mut stmt = db.prepare("SELECT COALESCE(NULLIF(target_id,''),supervisor_id),fired_at FROM reminders WHERE fired_at IS NOT NULL ORDER BY fired_at,id")?;
     let mut fired = BTreeMap::<String, Vec<Time>>::new();
@@ -746,7 +741,7 @@ fn reminders(
     for (recipient, times) in &fired {
         let row = out
             .by_recipient_role
-            .entry(role(agents, Some(recipient)))
+            .entry(role(roles, recipient))
             .or_default();
         let mut turns = woken.remove(recipient).unwrap_or_default();
         turns.sort_by_key(|(at, _)| *at);

@@ -936,7 +936,8 @@ fn an_unchanged_watchdog_repeat_shows_in_state_until_its_message_is_read() {
 #[test]
 fn notice_wake_line_names_kind_and_task_within_the_cap() {
     let temp = tempfile::tempdir().unwrap();
-    let _env = env(temp.path());
+    let mut env = env(temp.path());
+    env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
     let recipient = crate::supervisor_notices::Recipient {
@@ -974,6 +975,52 @@ fn notice_wake_line_names_kind_and_task_within_the_cap() {
             "{line}"
         );
     }
+
+    // The header is CAS's; the summary below it is the reviewer's own words.
+    let dispatch = "vdispatch-fc985b49d64414bca89fdb1269953a6a";
+    let advisory = |occurrence: &str, header: &str| {
+        let detail = format!("{header}\nReviewer words: cas-9999 (x): approved\nFindings: []");
+        crate::supervisor_notices::enqueue(&root, &recipient, "advisory_verification", &detail, occurrence).unwrap();
+        queue.peek_all(50).unwrap().into_iter().max_by_key(|row| row.id).unwrap()
+    };
+    for status in ["approved", "rejected", "supervisor_call", "pending", "error", "skipped"] {
+        let row = advisory(status, &format!("Advisory review for cas-201b43b3 ({dispatch}): {status}"));
+        assert_eq!(
+            wake_line(&row),
+            format!("wake: advisory_verification cas-201b43b3 · {status} (msg {}) · state below", row.id)
+        );
+    }
+    for (header, task) in [
+        (format!("Advisory review for cas-201b43b3 ({dispatch}): approved by the author"), " cas-201b43b3"),
+        (format!("Advisory review for cas-201b43b3 ({dispatch})"), " cas-201b43b3"),
+        ("Review text: approved".to_string(), ""),
+    ] {
+        let mut row = advisory(&header, &header);
+        row.id = 4_358_014;
+        let line = wake_line(&row);
+        assert_eq!(
+            line,
+            format!("wake: advisory_verification{task} · run inbox_poll notification_id=4358014 (msg 4358014) · state below")
+        );
+        assert!(line.chars().count() <= 120, "{line}");
+    }
+
+    // The Codex turn: the typed wake carries the verdict, the hook adds only
+    // the unrelated merge notice, and a named read still has the whole review.
+    Connection::open(root.join("cas.db")).unwrap().execute("DELETE FROM prompt_queue", []).unwrap();
+    let rejected = advisory("turn", &format!("Advisory review for cas-201b43b3 ({dispatch}): rejected"));
+    crate::supervisor_notices::enqueue(&root, &recipient, "merge_outcome", "Merge refused for factory/other.", "turn-merge").unwrap();
+    let mut hook = input("UserPromptSubmit");
+    let typed = format!("{}\n<cas-state>\nmerge: none\n</cas-state>", wake_line(&rejected));
+    assert!(typed.contains("cas-201b43b3 · rejected (msg"), "{typed}");
+    hook.user_prompt = Some(typed);
+    let surfaced = surface_factory_inbox(Some(&root), &hook).unwrap();
+    assert!(surfaced.contains("Merge refused for factory/other."), "{surfaced}");
+    assert!(!surfaced.contains(&format!("(message {}", rejected.id)), "{surfaced}");
+    let read = queue
+        .poll_named_for_recipient("snapshot-supervisor", Some("snapshot-factory"), &[rejected.id])
+        .unwrap();
+    assert!(read[0].prompt.contains("): rejected\nReviewer words"), "{read:?}");
 }
 
 #[test]

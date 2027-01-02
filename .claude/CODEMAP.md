@@ -82,7 +82,7 @@
 - `crates/cas-workflow/src/finding_triage.rs` — staffing admission and the open-findings advisory.
 - `crates/cas-workflow/src/start_advice.rs`, `crates/cas-workflow/src/worker_task_queue.rs` and `crates/cas-mcp-server/src/tools/service/factory_ops/lifecycle_ops.rs` — reasons a ready task waits, ordered worker queues and the `staff_ready` action.
 - `crates/cas-workflow/src/agent_id.rs` — harness process ownership for hooks and MCP, including Antigravity's executable names.
-- `crates/cas-workflow/src/factory_worker_check.rs` and `crates/cas-workflow/src/factory_build_guard.rs` — capped worker checks, the binding that admits a registered checkout in another repository, and disk admission for its build output.
+- `crates/cas-workflow/src/factory_worker_check.rs` and `crates/cas-workflow/src/factory_build_guard.rs` — capped worker checks, cross-repository checkout binding and disk admission. Under `crates/cas-workflow/src/factory_worker_check/`, `batch.rs` groups compatible checks and splits failures, and `launch.rs` runs isolated Cargo commands and batch candidates.
 - `crates/cas-pty/src/opencode.rs` and `crates/cas-factory-ops/src/artifacts/retention/host.rs` — OpenCode launch checks, each worker's own database, and removal of its login copies at shutdown or during host cleanup.
 - `crates/cas-pty/src/opencode_local.rs` and `crates/cas-mux/src/opencode_plugin/index.mjs` — loaded local OpenCode models and in-session model switches.
 - `crates/cas-workflow/src/cloud/` — `presence.rs` (Cloud supervisor presence), `peer_claims.rs` (focus/source claim renewal), `crown.rs` (project crown), `epic_split.rs`, `shutdown.rs`, `peer_mailbox/`.

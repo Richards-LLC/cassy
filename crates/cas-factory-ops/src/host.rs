@@ -169,7 +169,7 @@ pub trait FactoryOpsHost: Send + Sync {
     // Gates.
 
     /// Record a successful tool call for the efficiency ledger.
-    fn tool_succeeded(&self, cas_root: &Path, actor: &str, tool: &str, action: &str, task_id: Option<&str>);
+    fn tool_succeeded(&self, cas_root: &Path, actor: &str, tool: &str, action: &str, task_id: Option<&str>, operation_ref: &str);
 
     // QA evidence and passes.
 
@@ -345,7 +345,7 @@ impl FactoryOpsHost for UnitTestHost {
     fn delivery_content(&self, _: &Path, _: &str, _: &str) -> crate::prompt_revalidation::DeliveryContent {
         needs_application("delivery_content")
     }
-    fn tool_succeeded(&self, _: &Path, _: &str, _: &str, _: &str, _: Option<&str>) {
+    fn tool_succeeded(&self, _: &Path, _: &str, _: &str, _: &str, _: Option<&str>, _: &str) {
         needs_application("tool_succeeded")
     }
     fn impact_selection(

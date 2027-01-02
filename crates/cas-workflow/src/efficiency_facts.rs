@@ -24,12 +24,27 @@ fn record(db: &Connection, kind: &str, key: &str, at: DateTime<Utc>, payload: Va
     Ok(())
 }
 
+/// Whether the recorded context alone proves that a success repeated the refused
+/// operation: the task ID names everything these actions do. Any other link (a later
+/// message, note or update, or a call without a task) is an estimate.
+pub fn confirms_recovery(tool: &str, action: &str, task: Option<&str>) -> bool {
+    tool == "task"
+        && task.is_some()
+        && matches!(
+            action,
+            "start" | "close" | "cancel" | "reopen" | "delete" | "claim" | "release" | "reset" | "show" | "get"
+        )
+}
+
+/// Link a success to the outstanding refusals it may answer. `operation_ref` is a digest
+/// of what the call addressed; a refusal recorded with another digest stays unresolved.
 pub fn tool_succeeded(
     root: &Path,
     actor: &str,
     tool: &str,
     action: &str,
     task: Option<&str>,
+    operation_ref: &str,
     at: DateTime<Utc>,
 ) {
     let result = (|| -> Result<()> {
@@ -44,9 +59,10 @@ pub fn tool_succeeded(
             AND json_valid(metadata) AND json_extract(metadata,'$.actor')=?1
             AND json_extract(metadata,'$.tool')=?2 AND json_extract(metadata,'$.action')=?3
             AND json_extract(metadata,'$.task_id') IS ?4 AND julianday(created_at)<=julianday(?5)
+            AND coalesce(json_extract(metadata,'$.operation_ref'),?6)=?6
             AND NOT EXISTS (SELECT 1 FROM efficiency_observations o WHERE o.kind='refusal_recovered' AND o.observation_key=CAST(events.id AS TEXT))")?;
         let ids = stmt
-            .query_map(params![actor, tool, action, task, at.to_rfc3339()], |r| {
+            .query_map(params![actor, tool, action, task, at.to_rfc3339(), operation_ref], |r| {
                 r.get::<_, i64>(0)
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

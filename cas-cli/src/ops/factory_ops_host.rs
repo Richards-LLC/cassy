@@ -267,6 +267,7 @@ impl FactoryOpsHost for CasCliFactoryOpsHost {
         tool: &str,
         action: &str,
         task_id: Option<&str>,
+        operation_ref: &str,
     ) {
         crate::efficiency_facts::tool_succeeded(
             cas_root,
@@ -274,6 +275,7 @@ impl FactoryOpsHost for CasCliFactoryOpsHost {
             tool,
             action,
             task_id,
+            operation_ref,
             chrono::Utc::now(),
         );
     }

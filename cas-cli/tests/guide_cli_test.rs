@@ -134,6 +134,7 @@ esac
     assert_eq!(run("supervisor", &["env", "add-pointer", "API_KEY", "op://ps-acme-dev/api/key"]).0, Some(0));
 
     // Everything unsafe is refused before op starts.
+    put(".gitignore", ".env\n.env.tracked\n");
     for (line, why) in [
         ("A=op://Private/api/key", "not op://<project vault>"),
         ("A=op://ps-other-dev/api/key", "not this project's"),
@@ -155,7 +156,6 @@ esac
     put(".env.tracked", "");
     git(&["add", "-f", ".env.tracked"]);
     std::fs::remove_file(project.join(".env.tracked")).unwrap();
-    put(".gitignore", ".env\n.env.tracked\n");
     refused(&["env", "inject", "--to", ".env.tracked"], "Git tracks");
     let (code, text) = run("worker", &inject);
     assert!(code == Some(1) && text.contains("only a supervisor"), "{text}");

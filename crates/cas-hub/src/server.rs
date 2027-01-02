@@ -106,7 +106,7 @@ pub struct HubState<R: SessionReadModel> {
     auth: Option<AuthStore>,
     publication: Arc<Mutex<PublicationState>>,
     response_transport: TransportSecurity,
-    launches: Arc<Mutex<HashMap<std::path::PathBuf, (String, Instant, String)>>>,
+    launches: Arc<Mutex<HashMap<std::path::PathBuf, launch::PendingLaunch>>>,
     /// Outcomes of recent structured operations by (device, op_id), so a
     /// retried op_id replays its first outcome instead of running again
     /// (cas-566b). Held across the whole operation, which also serializes

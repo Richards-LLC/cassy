@@ -1244,6 +1244,7 @@ pub fn session_agent_models(session: &SessionInfo) -> Vec<crate::agent_model::Ag
 /// establish the account of another pane.
 struct SupervisorAccount {
     cli: cas_mux::SupervisorCli,
+    model: Option<String>,
     selector: Option<std::path::PathBuf>,
     /// The supervisor's recorded transport is the home gateway.
     gateway: bool,
@@ -1280,9 +1281,18 @@ fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
         selector.is_absolute().then(|| selector.to_path_buf())
     });
     let gateway = agent.metadata.get("supervisor_transport").is_some_and(|route| route == "gateway");
+    let model = crate::agent_model::AgentModel::from_agent(&agent).model;
     let opencode = (cli == cas_mux::SupervisorCli::OpenCode)
         .then(|| (root, agent.cc_session_id.unwrap_or(agent.id)));
-    Some(SupervisorAccount { cli, selector, gateway, opencode })
+    Some(SupervisorAccount { cli, model, selector, gateway, opencode })
+}
+
+/// The profile and model a session's OpenCode supervisor runs on, when both are known.
+pub(crate) fn opencode_selection(session: &SessionInfo) -> Option<(String, String)> {
+    let account = supervisor_account(session)?;
+    let (root, id) = account.opencode?;
+    let key = session_account::opencode_key(&dirs::home_dir()?, &root, &session.metadata.supervisor.name, &id)?;
+    Some((key.strip_prefix("opencode:")?.to_owned(), account.model?))
 }
 
 /// A session's metadata names the supervisor, but does not prove that the

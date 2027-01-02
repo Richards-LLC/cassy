@@ -1067,7 +1067,7 @@ case "$*" in
       if [ -f "$OPENCODE_CONFIG_DIR/disabled" ]; then
         echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"gpt-6.3-astra":{"disabled":true},"alias":{"disabled":true,"modelID":"grok-4.7"}}}}}}]'
       else
-        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{},"gpt-6.3-astra":{},"monkey-7b":{"modelID":"gpt-6.3-astra"},"tokenizer-v2":{"modelID":"gpt-6.3-astra"},"author-chat":{"modelID":"gpt-6.3-astra"},"disk-helper":{"modelID":"gpt-6.3-astra"}}}}}}]'
+        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{"modelID":"gpt-6.3-astra"},"gpt-6.3-astra":{},"monkey-7b":{"modelID":"gpt-6.3-astra"},"tokenizer-v2":{"modelID":"gpt-6.3-astra"},"author-chat":{"modelID":"gpt-6.3-astra"},"disk-helper":{"modelID":"gpt-6.3-astra"}}}}}}]'
       fi
     else
       : > "$HOME/home-hit"

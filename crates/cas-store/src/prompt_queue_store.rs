@@ -3341,7 +3341,7 @@ pub trait PromptQueueStore: Send + Sync {
     /// Peek at pending prompts without marking as processed
     fn peek_all(&self, limit: usize) -> Result<Vec<QueuedPrompt>>;
 
-    /// The rows [`PromptQueueStore::pending_count`] counts, in delivery order.
+    /// The rows [`PromptQueueStore::pending_count`] counts, by priority, then oldest first.
     fn peek_pending(&self, limit: usize) -> Result<Vec<QueuedPrompt>>;
 
     /// Resolve daemon QA rejection notices from the task's current assignee

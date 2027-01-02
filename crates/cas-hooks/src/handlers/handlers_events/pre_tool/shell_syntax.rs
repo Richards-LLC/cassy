@@ -1533,7 +1533,9 @@ pub(super) fn heredoc_consumer(line: &str) -> (bool, bool, bool) {
     let Some(last) = statements.last() else { return (false, false, false) };
     let Some((executable, args)) = last.split_first() else { return (false, false, false) };
     let name = shell_word_basename(executable);
-    let shell = matches!(name, "bash" | "sh" | "zsh" | "dash" | "ksh");
+    // `NAME=value bash <<EOF` and `timeout 9 bash <<EOF` run the body too.
+    let shell = unwrapped_command_index(last)
+        .is_some_and(|index| matches!(shell_word_basename(&last[index]), "bash" | "sh" | "zsh" | "dash" | "ksh"));
     let python = statements.len() == 1
         && name.strip_prefix("python").is_some_and(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
         && args.last().is_some_and(|last| last == "-")

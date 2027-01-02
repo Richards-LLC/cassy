@@ -38,6 +38,8 @@ fn sh(repo: &Path, command: &str) -> Output {
         .current_dir(repo)
         .env("HOME", repo)
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // A fetch the guard wrongly lets through fails inside Git, with no request.
+        .env("GIT_ALLOW_PROTOCOL", "file")
         .env_remove("GIT_CONFIG_GLOBAL")
         .env_remove("XDG_CONFIG_HOME")
         .output()
@@ -88,6 +90,7 @@ fn supervisor_git_trust_changes_are_refused_and_leave_the_repository_alone() {
         "echo origin | xargs git remote remove",
         "G=git; $G remote set-url origin /tmp/app.git",
         "bash <<'EOF'\ngit remote set-url origin /tmp/app.git\nEOF",
+        "timeout 9 env A=1 bash <<'EOF'\ngit remote set-url origin /tmp/app.git\nEOF",
         "git config set remote.origin.pushurl /tmp/app.git",
         "git config --unset remote.origin.url",
         "git config --remove-section remote.origin",

@@ -59,7 +59,7 @@ impl SweepReport {
             total.1 += row.reclaimed_bytes;
         }
         let mut out = format!("\nHost retention: reclaimed_bytes={} dry_run={} incomplete={}\n",
-            self.reclaimed_bytes(), !self.applied, self.incomplete);
+            self.reclaimed_bytes(), !self.applied, self.incomplete || !self.errors.is_empty());
         for ((project, category), (bytes, reclaimed)) in categories {
             out.push_str(&format!("  {} {category}: bytes={bytes} reclaimed_bytes={reclaimed}\n", project.display()));
         }

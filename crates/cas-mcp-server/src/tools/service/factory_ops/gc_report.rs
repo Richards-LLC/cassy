@@ -88,8 +88,9 @@ pub(super) fn serve_memory_report(agents: &[cas_types::Agent]) -> String {
         ));
     }
     format!(
-        "\nServe memory (registered project sessions)\n  processes={} rss_bytes={total} unavailable={unavailable}\n{rows}",
-        seen.len()
+        "\nServe memory (registered project sessions)\n  processes={} rss_bytes={total} unavailable={unavailable} incomplete={}\n{rows}",
+        seen.len(),
+        unavailable > 0,
     )
 }
 

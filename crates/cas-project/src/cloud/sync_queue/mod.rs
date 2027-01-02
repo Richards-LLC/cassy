@@ -23,6 +23,7 @@ mod schema;
 mod stats;
 mod task_intents;
 mod team_delivery;
+mod row_teams;
 mod team_backfill;
 #[cfg(test)]
 mod tests;
@@ -58,7 +59,7 @@ pub use types::{
     EntityType, PendingByType, QueueHealth, QueueStats, QueuedSync, SyncConflictRecord,
     SyncOperation,
 };
-pub(crate) use types::QueuedWrite;
+pub(crate) use types::{QueuedWrite, TeamTarget};
 pub use unauthored::{PULLED_WITHOUT_ORIGIN, UNAUTHORED_PULL_STATEMENTS};
 
 /// Persistent sync queue backed by SQLite

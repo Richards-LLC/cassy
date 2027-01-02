@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::cloud::sync_queue::QueuedWrite;
+use crate::cloud::sync_queue::{QueuedWrite, TeamTarget};
 use crate::cloud::{
     CloudConfig, EntityType, SyncQueue, TaskSyncFulfillMode, TaskSyncFulfillResult,
     TaskSyncIntent, TaskSyncPayload,
@@ -385,7 +385,11 @@ impl SyncingTaskStore {
     /// A delete fans out to every configured queue, whatever the row's
     /// eligibility; see the `share_policy` module docs.
     fn queued_delete(&self, team_project: Option<String>) -> QueuedWrite {
-        QueuedWrite::Delete { personal: !self.team_only, team: self.team_id.clone(), team_project }
+        QueuedWrite::Delete { personal: !self.team_only, team: Some(self.team_target()), team_project }
+    }
+
+    fn team_target(&self) -> TeamTarget {
+        TeamTarget { active: self.team_id.clone(), row_team: None }
     }
 
     fn link_delete(&self, dep: &Dependency) -> Push {
@@ -435,7 +439,7 @@ impl SyncingTaskStore {
             QueuedWrite::Upsert {
                 payload,
                 personal: !self.team_only || from_task.scope == Scope::Global,
-                team: self.team_id.clone().filter(|_| eligible_for_team_task(from_task)),
+                team: eligible_for_team_task(from_task).then(|| self.team_target()),
             },
         )))
     }
@@ -2148,7 +2152,7 @@ mod tests {
     }
 
     #[test]
-    fn restart_does_not_replay_a_stale_team_intent_after_team_promotion_is_disabled() {
+    fn restart_holds_a_team_tasks_edit_while_team_promotion_is_disabled() {
         let (temp, store) = create_team_store(None);
         let queue = SyncQueue::open(temp.path()).unwrap();
         let mut task = Task::new("task-stale-team-disabled".to_string(), "before".to_string());
@@ -2163,21 +2167,21 @@ mod tests {
 
         assert!(queue.pending_task_sync_intents().unwrap().is_empty());
         assert_eq!(queue.pending(10, 5).unwrap().len(), 1);
-        let obsolete_team = queue.pending_for_team(TEST_TEAM, 10, 5).unwrap();
-        assert_eq!(obsolete_team.len(), 1);
-        assert_eq!(obsolete_team[0].operation, SyncOperation::Delete);
-        assert!(obsolete_team[0].payload.is_none());
+        let held = queue.pending_for_team(TEST_TEAM, 10, 5).unwrap();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].operation, SyncOperation::Upsert);
+        assert!(held[0].payload.as_deref().unwrap().contains("committed while team A was active"));
     }
 
     #[test]
-    fn restart_routes_a_stale_team_intent_only_to_the_current_team() {
+    fn restart_routes_a_stale_team_intent_only_to_the_team_that_holds_the_task() {
         let (temp, store) = create_team_store(None);
         let queue = SyncQueue::open(temp.path()).unwrap();
         let mut task = Task::new("task-stale-team-change".to_string(), "before".to_string());
         store.add(&task).unwrap();
         queue.clear().unwrap();
         install_task_enqueue_failure(temp.path(), TEST_TEAM);
-        task.title = "current team only".to_string();
+        task.title = "holding team only".to_string();
         assert_degraded(store.update(&task).unwrap_err(), "update", &task.id);
         remove_task_enqueue_failure(temp.path());
 
@@ -2185,18 +2189,11 @@ mod tests {
             .init()
             .unwrap();
 
-        let obsolete_team = queue.pending_for_team(TEST_TEAM, 10, 5).unwrap();
-        assert_eq!(obsolete_team.len(), 1);
-        assert_eq!(obsolete_team[0].operation, SyncOperation::Delete);
-        assert!(obsolete_team[0].payload.is_none());
-        let current_team = queue.pending_for_team(SECOND_TEAM, 10, 5).unwrap();
-        assert_eq!(current_team.len(), 1);
-        assert!(
-            current_team[0]
-                .payload
-                .as_deref()
-                .is_some_and(|payload| payload.contains("current team only"))
-        );
+        assert!(queue.pending_for_team(SECOND_TEAM, 10, 5).unwrap().is_empty());
+        let holding_team = queue.pending_for_team(TEST_TEAM, 10, 5).unwrap();
+        assert_eq!(holding_team.len(), 1);
+        assert_eq!(holding_team[0].operation, SyncOperation::Upsert);
+        assert!(holding_team[0].payload.as_deref().unwrap().contains("holding team only"));
     }
 
     #[test]

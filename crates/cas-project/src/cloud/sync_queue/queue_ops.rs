@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::cloud::sync_queue::row_teams::record_row_team;
 use crate::cloud::sync_queue::{EntityType, QueuedSync, QueuedWrite, SyncOperation, SyncQueue};
 use crate::error::CasError;
 
@@ -37,6 +38,9 @@ pub(super) fn upsert_queue_row(
             Utc::now().to_rfc3339(),
         ],
     )?;
+    if operation == SyncOperation::Upsert {
+        record_row_team(conn, entity_type, entity_id, team_id)?;
+    }
     Ok(())
 }
 
@@ -513,8 +517,14 @@ impl SyncQueue {
                 (SyncOperation::Delete, None, *personal, team, team_project.as_deref())
             }
         };
+        let teams = match team {
+            Some(team) => Self::upload_teams_on(
+                conn, entity_type, entity_id, team.row_team.as_deref(), team.active.as_deref(),
+            )?,
+            None => Vec::new(),
+        };
         let personal = personal.then_some(("", None));
-        for (team_id, project_id) in personal.into_iter().chain(team.as_deref().map(|team| (team, team_project))) {
+        for (team_id, project_id) in personal.into_iter().chain(teams.iter().map(|team| (team.as_str(), team_project))) {
             Self::enqueue_authored(
                 conn, local, entity_type, entity_id, operation, payload, team_id, project_id,
             )?;

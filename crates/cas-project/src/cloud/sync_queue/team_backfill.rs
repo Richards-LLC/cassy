@@ -121,7 +121,23 @@ fn eligibility(
             return "unshared_or_foreign_local_row";
         }
     }
+    let row_team = value.get("team_id").and_then(|v| v.as_str());
+    let uploads_here = |kind, id: &str, row_team| {
+        super::SyncQueue::upload_teams_on(conn, kind, id, row_team, Some(team))
+            .is_ok_and(|teams| teams.iter().any(|holder| holder == team))
+    };
+    let endpoints = ["from_id", "to_id"].map(|end| value.get(end).and_then(|v| v.as_str()));
+    if !uploads_here(row.entity_type, &row.entity_id, row_team)
+        || !endpoints.into_iter().flatten().all(|id| uploads_here(EntityType::Task, id, None))
+    {
+        return "other_team_preserved";
+    }
     let queued: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sync_queue WHERE entity_type=?1 AND entity_id=?2 AND team_id=?3)", rusqlite::params![row.entity_type.as_str(),row.entity_id,team],|r|r.get(0)).unwrap_or(true);
+    // Every edit of a row the team holds is queued for the team, so this
+    // snapshot can only be as new as the team's copy, or older.
+    let queued = queued
+        || super::row_teams::holding_teams(conn, row.entity_type, &row.entity_id)
+            .map_or(true, |teams| teams.contains(team));
     if queued {
         "existing_team_intent_preserved"
     } else {

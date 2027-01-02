@@ -11,7 +11,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::cloud::sync_queue::QueuedWrite;
+use crate::cloud::sync_queue::{QueuedWrite, TeamTarget};
 use crate::cloud::{CloudConfig, EntityType, SyncQueue};
 use crate::store::queued_save::{queue_after, queue_step};
 use crate::store::share_policy::{
@@ -91,7 +91,8 @@ impl SyncingEntryStore {
         Ok(QueuedWrite::Upsert {
             payload: serde_json::to_string(entry)?,
             personal: !self.team_only,
-            team: self.team_id.clone().filter(|_| eligible_for_team_entry(entry)),
+            team: eligible_for_team_entry(entry)
+                .then(|| TeamTarget { active: self.team_id.clone(), row_team: entry.team_id.clone() }),
         })
     }
 
@@ -217,7 +218,10 @@ impl Store for SyncingEntryStore {
             let routed = self.routed();
             QueuedWrite::Delete {
                 personal: !routed.team_only,
-                team: routed.team_id.filter(|_| !routed.team_only || team_eligible),
+                team: (!routed.team_only || team_eligible).then(|| TeamTarget {
+                    active: routed.team_id,
+                    row_team: before.and_then(|entry| entry.team_id),
+                }),
                 team_project: None,
             }
         };

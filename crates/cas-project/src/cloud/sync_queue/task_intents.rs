@@ -13,6 +13,7 @@ use crate::cloud::sync_queue::queue_ops::{
     keep_revision_conflict, remove_legacy_team_upsert_row, take_legacy_revision_conflict,
     upsert_queue_row,
 };
+use crate::cloud::sync_queue::row_teams::{forget_row_teams, holding_teams};
 use crate::cloud::sync_queue::{EntityType, SyncOperation, SyncQueue};
 use crate::error::CasError;
 
@@ -823,7 +824,20 @@ impl SyncQueue {
             });
         }
         let current_project_id = canonical.current_project_id.as_deref();
-        let current_team_id = canonical.current_team_id.as_deref();
+        let holders = holding_teams(&tx, EntityType::Task, &intent.entity_id)?;
+        let previous_teams: Vec<String> = if holders.is_empty() {
+            intent.previous_team_id.iter().cloned().collect()
+        } else {
+            holders.into_iter().collect()
+        };
+        let current_teams = if project_task {
+            Self::upload_teams_on(
+                &tx, EntityType::Task, &intent.entity_id, None, canonical.current_team_id.as_deref(),
+            )?
+        } else {
+            Vec::new()
+        };
+        let previous_project_id = intent.previous_project_id.as_deref();
         if !authored_here {
             // A move away still owes the old owner a tombstone. Keep that
             // delete across later edits while removing every stale upsert.
@@ -831,21 +845,20 @@ impl SyncQueue {
                 "DELETE FROM sync_queue WHERE entity_type = 'task' AND entity_id = ?1 AND operation = 'upsert'",
                 params![intent.entity_id],
             )?;
-            if let (Some(local), Some(team_id), Some(project_id)) = (
-                local_project.as_deref(),
-                intent.previous_team_id.as_deref(),
-                intent.previous_project_id.as_deref(),
-            ) && crate::cloud::project_ids_match(project_id, local)
+            if let (Some(local), Some(project_id)) = (local_project.as_deref(), previous_project_id)
+                && crate::cloud::project_ids_match(project_id, local)
             {
-                upsert_queue_row(
-                    &tx,
-                    EntityType::Task,
-                    &intent.entity_id,
-                    SyncOperation::Delete,
-                    None,
-                    team_id,
-                    Some(project_id),
-                )?;
+                for team_id in &previous_teams {
+                    upsert_queue_row(
+                        &tx,
+                        EntityType::Task,
+                        &intent.entity_id,
+                        SyncOperation::Delete,
+                        None,
+                        team_id,
+                        Some(project_id),
+                    )?;
+                }
             }
             Self::record_unauthored_skip(&tx)?;
         } else if canonical.personal {
@@ -862,51 +875,54 @@ impl SyncQueue {
         // A route change is not delivery evidence. Retain any older personal
         // mutation until an equivalent team write has been acknowledged.
 
-        let previous_route = intent
-            .previous_team_id
-            .as_deref()
-            .map(|team_id| (team_id, intent.previous_project_id.as_deref()));
-        let current_route = current_team_id.map(|team_id| (team_id, current_project_id));
-        let legacy_conflict = match current_route {
-            Some((team_id, Some(_))) if authored_here => {
-                take_legacy_revision_conflict(&tx, EntityType::Task, &intent.entity_id, team_id)?
+        // Only a task that left its team or its project is deleted there. A
+        // project that switched or lost its team still owes the edit to the
+        // teams that hold the task (GH #3000).
+        if authored_here {
+            let left_project = previous_project_id != current_project_id;
+            if !project_task || left_project {
+                for team_id in &previous_teams {
+                    remove_legacy_team_upsert_row(&tx, EntityType::Task, &intent.entity_id, team_id)?;
+                    upsert_queue_row(
+                        &tx,
+                        EntityType::Task,
+                        &intent.entity_id,
+                        SyncOperation::Delete,
+                        None,
+                        team_id,
+                        previous_project_id,
+                    )?;
+                }
             }
-            _ => None,
-        };
-        if authored_here
-            && previous_route != current_route
-            && let Some((team_id, project_id)) = previous_route
-        {
-            remove_legacy_team_upsert_row(&tx, EntityType::Task, &intent.entity_id, team_id)?;
-            upsert_queue_row(
-                &tx,
-                EntityType::Task,
-                &intent.entity_id,
-                SyncOperation::Delete,
-                None,
-                team_id,
-                project_id,
-            )?;
-        }
-        if authored_here && let Some((team_id, project_id)) = current_route {
-            upsert_queue_row(
-                &tx,
-                EntityType::Task,
-                &intent.entity_id,
-                SyncOperation::Upsert,
-                Some(&payload),
-                team_id,
-                project_id,
-            )?;
-            if let Some(outcome) = legacy_conflict {
-                keep_revision_conflict(
+            if !project_task {
+                forget_row_teams(&tx, EntityType::Task, &intent.entity_id)?;
+            }
+            for team_id in &current_teams {
+                let legacy_conflict = match current_project_id {
+                    Some(_) => take_legacy_revision_conflict(
+                        &tx, EntityType::Task, &intent.entity_id, team_id,
+                    )?,
+                    None => None,
+                };
+                upsert_queue_row(
                     &tx,
                     EntityType::Task,
                     &intent.entity_id,
+                    SyncOperation::Upsert,
+                    Some(&payload),
                     team_id,
-                    project_id,
-                    outcome.as_deref(),
+                    current_project_id,
                 )?;
+                if let Some(outcome) = legacy_conflict {
+                    keep_revision_conflict(
+                        &tx,
+                        EntityType::Task,
+                        &intent.entity_id,
+                        team_id,
+                        current_project_id,
+                        outcome.as_deref(),
+                    )?;
+                }
             }
         }
 
@@ -921,7 +937,7 @@ impl SyncQueue {
             "#,
             params![
                 intent.entity_id,
-                current_team_id,
+                current_teams.first(),
                 current_project_id,
                 Utc::now().to_rfc3339(),
             ],

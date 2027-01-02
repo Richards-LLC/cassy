@@ -11,7 +11,7 @@ use cas_core::memory::{
     check_overlap, extract_facets_from_body,
 };
 use cas_store::Store;
-use cas_types::Entry;
+use cas_types::{Entry, ShareScope};
 #[cfg(test)]
 use chrono::Timelike;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
@@ -536,6 +536,8 @@ impl CasCore {
         })?;
         let valid_until = explicit_valid_until.or_else(|| derive_valid_until(&req.content));
 
+        // An explicit team wins over `personal`.
+        let personal_only = req.personal == Some(true) && req.team_id.is_none();
         let bypass = req.bypass_overlap.unwrap_or(false) || handoff_role.is_some();
         let eligible_predecessor = |recall: &MemoryRecall, entry: &Entry| {
             entry.scope == scope && !entry.archived && recall.legacy_eligible(entry)
@@ -572,7 +574,9 @@ impl CasCore {
                             message: Cow::from(format!("Failed to load overlap target: {e}")),
                             data: None,
                         })?;
-                        if !eligible(&existing) {
+                        if !eligible(&existing)
+                            || (personal_only && existing.share != Some(ShareScope::Private))
+                        {
                             break 'overlap;
                         }
                         let actual_updated_at =
@@ -740,7 +744,7 @@ impl CasCore {
 
         let effective_team_id: Option<String> = if req.team_id.is_some() {
             req.team_id.clone()
-        } else if req.personal == Some(true) {
+        } else if personal_only {
             None
         } else {
             CloudConfig::load_from_cas_dir(&self.cas_root)
@@ -783,7 +787,7 @@ impl CasCore {
             confidence: 1.0,
             branch,
             team_id: effective_team_id,
-            share: None,
+            share: personal_only.then_some(ShareScope::Private),
         };
 
         if handoff_role.is_some() {

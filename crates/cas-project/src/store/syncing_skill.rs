@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::cloud::sync_queue::QueuedWrite;
+use crate::cloud::sync_queue::{QueuedWrite, TeamTarget};
 use crate::cloud::{CloudConfig, EntityType, SyncQueue};
 use crate::store::queued_save::{queue_after, queue_step};
 use crate::store::share_policy::{LiveCloudConfig, eligible_for_team_skill, resolve_team_id};
@@ -68,7 +68,8 @@ impl SyncingSkillStore {
         Ok(QueuedWrite::Upsert {
             payload: serde_json::to_string(skill)?,
             personal: !(self.team_only && eligible),
-            team: self.team_id.clone().filter(|_| eligible),
+            team: eligible
+                .then(|| TeamTarget { active: self.team_id.clone(), row_team: skill.team_id.clone() }),
         })
     }
 
@@ -107,7 +108,10 @@ impl SyncingSkillStore {
         let routed = self.routed();
         let deletion = QueuedWrite::Delete {
             personal: !(routed.team_only && eligible),
-            team: routed.team_id.filter(|_| !routed.team_only || eligible),
+            team: (!routed.team_only || eligible).then(|| TeamTarget {
+                active: routed.team_id,
+                row_team: before.as_ref().and_then(|skill| skill.team_id.clone()),
+            }),
             team_project: None,
         };
         // Deleting a retired skill writes no row, but still queues the delete.

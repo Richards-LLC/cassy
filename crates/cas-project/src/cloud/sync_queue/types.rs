@@ -300,8 +300,16 @@ pub(crate) enum QueuedWrite {
     Unchanged,
     /// The row stays on this machine: its queued pushes are dropped.
     LocalOnly,
-    Upsert { payload: String, personal: bool, team: Option<Arc<str>> },
+    Upsert { payload: String, personal: bool, team: Option<TeamTarget> },
     /// `team_project` names the project the team's copy is deleted from;
     /// `None` is the pushing project.
-    Delete { personal: bool, team: Option<Arc<str>>, team_project: Option<String> },
+    Delete { personal: bool, team: Option<TeamTarget>, team_project: Option<String> },
+}
+
+/// Names the teams a write may go to. The queue resolves them with
+/// [`super::SyncQueue::upload_teams_on`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TeamTarget {
+    pub active: Option<Arc<str>>,
+    pub row_team: Option<String>,
 }

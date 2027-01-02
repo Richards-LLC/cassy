@@ -157,6 +157,14 @@ impl SyncQueue {
                 refusal = Some("dependency_endpoint_moved".into());
             }
         }
+        for task in missing {
+            if let Some(team) = team
+                && !Self::upload_teams_on(&tx, EntityType::Task, &task.id, None, Some(team))?
+                    .iter().any(|holder| holder == team)
+            {
+                refusal = Some("dependency_endpoint_foreign".into());
+            }
+        }
         // Repeated syncs of an unchanged refusal keep the same payload, item
         // ID and creation time. Do not make a stuck item look newly queued.
         if refusal.is_some() && refusal.as_ref() == prior.as_ref().and_then(|(_, reason, _)| reason.as_ref()) {

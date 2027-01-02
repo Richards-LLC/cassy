@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use crate::cloud::sync_queue::QueuedWrite;
+use crate::cloud::sync_queue::{QueuedWrite, TeamTarget};
 use crate::cloud::{CloudConfig, EntityType, SyncQueue};
 use crate::store::foreign_project_guard::ForeignProjectGuard;
 use crate::store::queued_save::{queue_after, queue_step};
@@ -321,7 +321,8 @@ impl SyncingRuleStore {
             Ok(QueuedWrite::Upsert {
                 payload: serde_json::to_string(rule)?,
                 personal: !(team_only && eligible),
-                team: team_id.clone().filter(|_| eligible),
+                team: eligible
+                    .then(|| TeamTarget { active: team_id.clone(), row_team: rule.team_id.clone() }),
             })
         }
     }
@@ -378,7 +379,10 @@ impl SyncingRuleStore {
         } else {
             QueuedWrite::Delete {
                 personal: !(team_only && eligible),
-                team: team_id.filter(|_| !team_only || eligible),
+                team: (!team_only || eligible).then(|| TeamTarget {
+                    active: team_id,
+                    row_team: before.as_ref().and_then(|rule| rule.team_id.clone()),
+                }),
                 team_project: None,
             }
         };

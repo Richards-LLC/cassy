@@ -471,6 +471,23 @@ impl CloudSyncer {
         }
     }
 
+    /// A later edit of this row goes back to the team it was pulled from, also
+    /// after the project switches teams (GH #3000).
+    fn record_pulled_row_team(
+        &self,
+        entity: EntityType,
+        id: &str,
+        outcome: &Result<UpsertResult, CasError>,
+        result: &mut SyncResult,
+    ) {
+        if outcome.is_ok()
+            && let Some(team) = self.pulled_team()
+            && let Err(error) = self.queue.record_pulled_row_team(entity, id, &team)
+        {
+            result.errors.push(unsaved_row_error(row_kind(entity), id, &error));
+        }
+    }
+
     /// A pulled revision authorizes a retry only with the reconciled local
     /// body, never with the old serialized queue entry. Unsafe skips remain
     /// visible conflicts; they do not silently consume the retry budget.
@@ -491,6 +508,7 @@ impl CloudSyncer {
         read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
         result: &mut SyncResult,
     ) {
+        self.record_pulled_row_team(entity, id, outcome, result);
         let settlement = match outcome {
             Ok(UpsertResult::Created | UpsertResult::Updated) => true,
             Ok(UpsertResult::Skipped(_)) => can_reconcile_skip,
@@ -1173,6 +1191,7 @@ impl CloudSyncer {
             |db, step| store.with_commit_step(db, step),
         );
         let applied = self.upsert_rule_with_strategy(&saving, rule, row_origin, strategy);
+        self.record_pulled_row_team(EntityType::Rule, &id, &applied, result);
         match applied {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_rules += 1;
@@ -1216,6 +1235,7 @@ impl CloudSyncer {
         let applied = self.upsert_skill_with_strategy(
             &saving, skill, row_origin, strategy.unwrap_or_default(),
         );
+        self.record_pulled_row_team(EntityType::Skill, &id, &applied, result);
         match applied {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_skills += 1;

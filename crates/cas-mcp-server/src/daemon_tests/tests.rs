@@ -1720,7 +1720,12 @@ fn recovery_guidance_registration_keeps_recipient_harness_evidence_optional() {
 /// `cloud.team_only` in another process left it queueing and pushing as before.
 #[tokio::test]
 async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
+    use crate::tools::core::memory::secret_refusal_fixtures::remember;
+    use crate::tools::types::{IdRequest, RememberRequest};
+    use rmcp::handler::server::wrapper::Parameters;
+
     const TEAM: &str = "550e8400-e29b-41d4-a716-446655440000";
+    const TEAM_B: &str = "650e8400-e29b-41d4-a716-446655440000";
     const PROJECT: &str = "live-switch";
     let env = TestEnvGuard::temp_home();
     let server = MockServer::start().await;
@@ -1750,11 +1755,27 @@ async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
         })
         .mount(&server)
         .await;
+    let log = pushed.clone();
+    Mock::given(method("DELETE"))
+        .respond_with(move |request: &wiremock::Request| {
+            log.lock().unwrap().push((request.url.path().into(), "DELETE".into(), String::new(), String::new()));
+            ResponseTemplate::new(200)
+        })
+        .mount(&server)
+        .await;
+    let origin_project = Some(PROJECT.to_string());
+    let task = Task { origin_project: origin_project.clone(), ..Task::new("cas-pulled".into(), "from cloud".into()) };
+    let rule = crate::types::Rule { origin_project, ..crate::types::Rule::new("rule-pulled".into(), "r".into()) };
     Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "entries": [], "tasks": [], "rules": [], "skills": [], "task_dependencies": [],
-            "events": [], "next_cursor": null, "pulled_at": "2027-01-02T12:00:00Z",
-        })))
+        .respond_with(move |request: &wiremock::Request| {
+            let team_a = request.url.path() == format!("/api/teams/{TEAM}/sync/pull");
+            let rows = |row: serde_json::Value| if team_a { vec![row] } else { Vec::new() };
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "entries": [], "tasks": rows(serde_json::to_value(&task).unwrap()),
+                "rules": rows(serde_json::to_value(&rule).unwrap()), "skills": [], "task_dependencies": [],
+                "events": [], "next_cursor": null, "pulled_at": "2027-01-02T12:00:00Z",
+            }))
+        })
         .mount(&server)
         .await;
     let login = CloudConfig {
@@ -1844,4 +1865,78 @@ async fn a_live_server_follows_a_switch_to_team_only_gh_3000() {
     ].map(|(id, title)| (team.clone(), PROJECT.to_string(), id.to_string(), title.to_string()));
     assert_eq!(sent(), expected);
     assert!(queue.pending_for_team(TEAM, 100, i32::MAX).unwrap().is_empty());
+
+    let save_memory = async |title: &str, personal: bool| {
+        let request = RememberRequest {
+            personal: Some(personal),
+            ..remember("synthetic learning", Some(title))
+        };
+        live.cas_remember(Parameters(request)).await.unwrap();
+        let entries = live.open_store().unwrap().list().unwrap();
+        entries.into_iter().find(|entry| entry.title.as_deref() == Some(title)).unwrap().id
+    };
+    let shared = save_memory("shared", false).await;
+    save_memory("private under a team", true).await;
+    daemon.trigger_cloud_sync().await.unwrap();
+    let to = |team: &str, rows: &[(&str, &str)]| {
+        let route = format!("/api/teams/{team}/sync/push");
+        let mut rows: Vec<_> = rows.iter()
+            .map(|(id, title)| (route.clone(), PROJECT.to_string(), id.to_string(), title.to_string())).collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(sent(), to(TEAM, &[(&shared, "shared")]));
+
+    let held = [
+        ("cas-after", "saved"), ("cas-pulled", "from cloud"), ("mem-after", ""), ("rule-after", ""),
+        ("rule-pulled", ""), ("skill-after", ""), (shared.as_str(), "shared"),
+    ];
+    let edit_held = async |text: &str| {
+        for id in ["cas-after", "cas-pulled"] {
+            live.open_task_store().unwrap().append_note(id, text).unwrap();
+        }
+        for id in ["mem-after", shared.as_str()] {
+            live.cas_helpful(Parameters(IdRequest { id: id.into() })).await.unwrap();
+        }
+        let rules = live.open_rule_store().unwrap();
+        for id in ["rule-after", "rule-pulled"] {
+            rules.update(&crate::types::Rule { content: text.into(), ..rules.get(id).unwrap() }).unwrap();
+        }
+        let skills = live.open_skill_store().unwrap();
+        skills.update(&crate::types::Skill {
+            description: text.into(), scope: crate::types::Scope::Project, ..skills.get("skill-after").unwrap()
+        }).unwrap();
+    };
+    let link = |team: Option<&str>| {
+        let mut config = linked.clone();
+        config.clear_team();
+        if let Some(team) = team {
+            config.set_team(team, "fixture-team");
+        }
+        config.save_to_cas_dir(&root).unwrap();
+    };
+
+    // Team A is lost and comes back: its rows get the edit, and no delete.
+    link(None);
+    edit_held("edited without a team").await;
+    save_memory("private without a team", true).await;
+    assert!(daemon.trigger_cloud_sync().await.is_err());
+    assert_eq!(sent(), []);
+    link(Some(TEAM));
+    daemon.trigger_cloud_sync().await.unwrap();
+    assert_eq!(sent(), to(TEAM, &held));
+
+    // Team B never gets team A's rows, whenever they are edited.
+    link(None);
+    edit_held("edited before team B").await;
+    link(Some(TEAM_B));
+    edit_held("edited under team B").await;
+    save(&live, "cas-b");
+    daemon.trigger_cloud_sync().await.unwrap();
+    daemon.trigger_cloud_sync().await.unwrap();
+    assert_eq!(sent(), to(TEAM_B, &[("cas-b", "saved")]));
+    link(Some(TEAM));
+    daemon.trigger_cloud_sync().await.unwrap();
+    daemon.trigger_cloud_sync().await.unwrap();
+    assert_eq!(sent(), to(TEAM, &held));
 }

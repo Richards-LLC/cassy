@@ -231,6 +231,82 @@ test("HUB-J12 a held message another tab delivers clears this tab's waiting line
   await second.close();
 });
 
+test("HUB-J12 a full queue refuses the 21st message and delivers the 20 it kept (cas-658c65f5)", journeyPart, async ({ page, journey }) => {
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], multiplex: true });
+  const kept = Array.from({ length: 20 }, (_, index) => `Queued instruction ${index + 1}`);
+  const composer = page.getByRole("textbox", { name: "Your message" });
+  await journey.stage("Twenty messages wait; the next is refused aloud and stays in the composer", async () => {
+    await journey.open(); await choose(page);
+    await hub.down("atlas", { sockets: "close" });
+    await expect(connection(page)).not.toHaveAttribute("data-phase", "live");
+    for (const text of kept) { await send(page, text); await expect(composer).toHaveValue(""); }
+    await send(page, "One too many");
+    await expect(messageStatus(page)).toContainText("this one was not sent");
+    await expect(composer).toHaveValue("One too many");
+    expect((await journalRows(page, "sends")).flatMap(row => row.send?.text ?? []).sort()).toEqual([...kept].sort());
+  });
+  await journey.stage("The machine returns: every kept message crosses the wire once, in order", async () => {
+    await hub.up("atlas");
+    await choose(page);
+    await expect.poll(() => hub.sends.map(row => row.text), { timeout: 20_000 }).toEqual(kept);
+    await expect(composer).toHaveValue("One too many");
+  });
+  await journey.stage("Dismissing one unconfirmed message makes room, and the refusal notice clears", async () => {
+    await page.clock.fastForward(15_000);
+    await send(page, "One too many");
+    await expect(messageStatus(page)).toContainText("this one was not sent");
+    await page.getByRole("button", { name: "Review 20 messages not confirmed", exact: true }).click();
+    await page.getByRole("button", { name: "Dismiss this notice", exact: true }).first().click();
+    await send(page, "One too many");
+    await expect.poll(() => hub.sends.map(row => row.text)).toEqual([...kept, "One too many"]);
+    await expect(messageStatus(page)).toBeHidden();
+    await expect(composer).toHaveValue("");
+  });
+});
+
+test("HUB-J12 messages from the old store survive a failed move and still send (cas-658c65f5)", journeyPart, async ({ page, journey }) => {
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], multiplex: true });
+  const legacyKey = "cas-commander-conversation:sends:v1";
+  const legacy = () => page.evaluate(key => localStorage.getItem(key), legacyKey);
+  const at = journeyNow();
+  const birth = ATLAS.sessions.find(session => session.name === PELICAN)?.started_at;
+  const queue = [
+    { id: "legacy-on-wire", target: "supervisor", text: "", state: "sending", at },
+    { id: "legacy-waiting", target: "supervisor", text: "Waiting since the old version", state: "held", at, heldAt: at, ...(birth ? { sessionStartedAt: birth } : {}) },
+  ];
+  queue[0]!.text = "x".repeat(63_997 - JSON.stringify(queue).length);
+  await journey.stage("Browser storage refuses the move: the originals stay and the page says so", async () => {
+    await page.addInitScript(() => {
+      // A full disk aborts the transaction after its writes were accepted; put itself does not throw.
+      const put = IDBObjectStore.prototype.put, aborted = new WeakSet<IDBTransaction>();
+      IDBObjectStore.prototype.put = function (value, key) {
+        const tx = this.transaction;
+        if (this.name === "sends" && sessionStorage.getItem("refuse-sends") && !aborted.has(tx)) {
+          aborted.add(tx);
+          queueMicrotask(() => tx.abort());
+        }
+        return key === undefined ? put.call(this, value) : put.call(this, value, key);
+      };
+    });
+    await journey.open(); await choose(page);
+    await page.evaluate(([key, thread, queue, at]) => {
+      localStorage.setItem(key, JSON.stringify({ [thread]: { value: queue, updatedAt: at } }));
+      sessionStorage.setItem("refuse-sends", "1");
+    }, [legacyKey, `atlas:${PELICAN}`, queue, at] as const);
+    await page.reload(); await choose(page);
+    await expect(messageStatus(page)).toContainText("They are still saved");
+    expect(await legacy()).toContain("Waiting since the old version");
+    expect(hub.sends).toHaveLength(0);
+  });
+  await journey.stage("Storage recovers: both move, the old copy clears and only the waiting one sends", async () => {
+    await page.evaluate(() => sessionStorage.removeItem("refuse-sends"));
+    await page.reload(); await choose(page);
+    await expect.poll(() => hub.sends.map(row => row.client_ref), { timeout: 20_000 }).toEqual(["legacy-waiting"]);
+    expect(await legacy()).toBeNull();
+    expect((await journalRows(page, "sends")).find(row => row.send?.id === "legacy-on-wire")?.send?.state).toBe("unconfirmed");
+  });
+});
+
 test("HUB-J12 cancellation persists and cannot drain after reload", journeyPart, async ({ page, journey }) => {
   const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], multiplex: true });
   await journey.stage("Cancel an explicitly waiting message", async () => {

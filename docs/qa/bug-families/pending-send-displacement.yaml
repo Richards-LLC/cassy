@@ -1,0 +1,4 @@
+title: A full waiting queue refuses the next send instead of dropping accepted ones, and old-format originals clear only after their move is saved
+tasks: [cas-658c65f5]
+invariants: [HUB-J12-DURABLE-SEND-REF]
+journeys: [HUB-J12]

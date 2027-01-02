@@ -12,6 +12,8 @@ export function deliveryScope(machine: StoredMachine, session: string, database_
 export function credentialFence(machine: StoredMachine): CredentialFence {
   return { credentialId: machine.credentialId, generation: (machine as StoredMachine & { credentialGeneration?: number }).credentialGeneration ?? 0 };
 }
+export type JournalWrite = "kept" | "full" | "too-long" | "blocked" | "not-saved";
+const MAX_PENDING_CHARS = 64_000;
 export type JournalReceipt = MessageQueued & { sentAt: number };
 export type JournalSend = { key: ItemKey; scope: DeliveryScope; send?: PendingSend; receipt?: JournalReceipt; revision: number; updatedAt: number; flight?: CredentialFence; owner?: string; claim?: string };
 export type StoredReply = { key: ItemKey; scope: DeliveryScope; reply: OperatorReply; persistedAt: number };
@@ -187,16 +189,18 @@ export class CommanderJournal {
       }
     });
   }
-  async reconcile(scope: DeliveryScope, before: PendingSend[], after: PendingSend[], fence: CredentialFence): Promise<"kept" | "too-long" | "blocked" | "not-saved"> {
+  /** The queue limits apply only to new sends. A kept send may grow past them while it
+   * settles, and it is never dropped to make room: the new send is refused as "full", and nothing in the call is written. */
+  async reconcile(scope: DeliveryScope, before: PendingSend[], after: PendingSend[], fence: CredentialFence, alreadyAccepted = false): Promise<JournalWrite> {
     this.storageFailure = undefined;
     if (!validScope(scope)) return "not-saved";
-    if (JSON.stringify(after).length > 64_000 || after.some((send) => !validPendingSend(send))) return "too-long";
+    if (after.some((send) => !validPendingSend(send))) return "too-long";
     const prior = new Map(before.map((send) => [send.id, send]));
-    const next = new Map(after.slice(-MAX_PENDING_SENDS).map((send) => [send.id, send]));
+    const next = new Map(after.map((send) => [send.id, send]));
     const changes = [...new Set([...prior.keys(), ...next.keys()])].filter((id) => JSON.stringify(prior.get(id)) !== JSON.stringify(next.get(id)));
     const committedVersions = new Map<string, number>();
     const clearedClaims = new Set<string>();
-    let rejected = false;
+    let rejected = false, refused: "full" | "too-long" | undefined;
     try {
       await this.transaction<void>(["sends", "removals"], "readwrite", (tx, done) => {
         done(undefined);
@@ -218,33 +222,27 @@ export class CommanderJournal {
               if (send && row?.owner && row.owner !== this.owner) continue;
               if (row?.send?.state === "held" && (send?.state === "sending" || send?.state === "unconfirmed")) continue;
               if (send?.state === "held" && row?.send?.state !== "held" && row !== undefined) continue;
+              if (!row && send && !alreadyAccepted) {
+                if (JSON.stringify([send]).length > MAX_PENDING_CHARS) { refused = "too-long"; return; }
+                const queue = [...records.values()].flatMap(kept => kept.send && scopeKey(kept.scope) === scopeKey(scope) ? [kept.send] : []);
+                if (queue.length >= MAX_PENDING_SENDS || JSON.stringify([...queue, send]).length > MAX_PENDING_CHARS) { refused = "full"; return; }
+              }
               const revision = (row?.revision ?? 0) + 1;
               const updated = { key, scope, ...(send ? { send } : {}), revision, updatedAt: this.now(), ...(row?.flight ? { flight: row.flight, owner: row.owner, ...(row.claim ? { claim: row.claim } : {}) } : {}) } satisfies JournalSend;
               if (!send) clearedClaims.add(JSON.stringify(key));
               records.set(JSON.stringify(key), updated);
-              store.put(updated);
               committedVersions.set(JSON.stringify(key), revision);
             }
+            for (const key of committedVersions.keys()) store.put(records.get(key)!);
             const rows = [...records.values()].sort((a, b) => b.updatedAt - a.updatedAt
               || Number(committedVersions.has(JSON.stringify(b.key))) - Number(committedVersions.has(JSON.stringify(a.key))));
-            const scopes = new Set<string>();
-            const counts = new Map<string, number>();
-            const sizes = new Map<string, number>();
             for (const [index, row] of rows.entries()) {
-              const identity = scopeKey(row.scope);
-              if (row.send) scopes.add(identity);
-              const count = (counts.get(identity) ?? 0) + (row.send ? 1 : 0);
-              const chars = (sizes.get(identity) ?? 0) + (row.send ? JSON.stringify(row.send).length + 1 : 0);
-              counts.set(identity, count); sizes.set(identity, chars);
-              if (row.send && (scopes.size > 50 || count > MAX_PENDING_SENDS || chars > 64_000)) {
-                store.put({ ...row, send: undefined, revision: row.revision + 1 });
-                committedVersions.set(JSON.stringify(row.key), row.revision + 1);
-              }
-              if (index >= 2_000 || this.now() - row.updatedAt > 90 * 24 * 60 * 60 * 1_000) store.delete(row.key);
+              if ((index >= 2_000 && !row.send) || this.now() - row.updatedAt > 90 * 24 * 60 * 60 * 1_000) store.delete(row.key);
             }
           };
         };
       });
+      if (refused) return refused;
       for (const key of clearedClaims) this.wireClaims.delete(key);
       for (const [key, revision] of committedVersions) this.observed.set(key, revision);
       if (committedVersions.size) this.changed();
@@ -331,10 +329,11 @@ export class CommanderJournal {
       return result;
     } catch { return "not-saved"; }
   }
-  async importLegacy(scope: DeliveryScope, sends: PendingSend[], fence: CredentialFence): Promise<void> {
-    await this.reconcile(scope, [], sends.map(send => ({
+  /** Only "kept" proves the durable transfer; on any other result the caller must keep the originals. */
+  async importLegacy(scope: DeliveryScope, sends: PendingSend[], fence: CredentialFence): Promise<JournalWrite> {
+    return this.reconcile(scope, [], sends.map(send => ({
       ...send, state: send.state === "sending" ? "unconfirmed" : send.state,
-    })), fence);
+    })), fence, true);
   }
   async cancel(scope: DeliveryScope, id: string): Promise<boolean> {
     if (!validScope(scope)) return false;

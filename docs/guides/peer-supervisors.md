@@ -291,6 +291,10 @@ You took (claimed in Cassy Cloud): cas-5c11, cas-bfa7
 qa-6f85-a-29dfcb keeps: cas-fffe, cas-36bd — starting those here is refused.
 ```
 
+If B has not synced every task the split names and its link to the epic,
+accepting names what is missing and claims nothing. The proposal stays open: A
+runs `cas cloud sync`, then B runs it too and accepts again.
+
 From then on, A's start or spawn on B's share is refused:
 
 ```text

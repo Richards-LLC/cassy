@@ -864,6 +864,98 @@ async fn standalone_source_work_split_keeps_reply_owner_cas_ad2c() {
     }
 }
 
+/// Ordinary sync of a project without a team: soundwave pushes, prowl pulls.
+fn sync_tasks(from: &Side, to: &Side) {
+    use cas::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
+    use cas::store::*;
+    let syncer = |side: &Side| {
+        let root = &side.machine.cas_dir;
+        let queue = SyncQueue::open(root).unwrap();
+        queue.init().unwrap();
+        CloudSyncer::new(
+            std::sync::Arc::new(queue),
+            CloudConfig::load_from_cas_dir(root).unwrap(),
+            CloudSyncerConfig::default(),
+        )
+    };
+    let pushed = syncer(from).push().unwrap();
+    assert!(pushed.errors.is_empty(), "{pushed:?}");
+    let root = &to.machine.cas_dir;
+    let pulled = syncer(to).pull(
+        &*open_store_local(root).unwrap(),
+        &*open_task_store_local(root).unwrap(),
+        &*open_rule_store_local(root).unwrap(),
+        &*open_skill_store_local(root).unwrap(),
+        &*open_spec_store(root).unwrap(),
+        &*open_event_store(root).unwrap(),
+        &*open_prompt_store(root).unwrap(),
+        &*open_file_change_store(root).unwrap(),
+        &*open_commit_link_store(root).unwrap(),
+    ).unwrap();
+    assert!(pulled.errors.is_empty(), "{pulled:?}");
+}
+
+/// GH #3001: the proposal arrives before some of its tasks. Accepting names
+/// what has not synced and claims nothing; after an ordinary sync it succeeds
+/// once, and the child keeps its epic and its start gate.
+#[tokio::test(flavor = "multi_thread")]
+async fn epic_split_accept_waits_for_task_sync_gh_3001() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let cloud = FakeCloud::start();
+    let soundwave = side(&cloud, "machine-soundwave", "sw", "soundwave");
+    let prowl = side(&cloud, "machine-prowl", "pr", "prowl");
+    let source = open_task_store(&soundwave.machine.cas_dir).unwrap();
+    source.add_dependency(&Dependency::new("cas-d2".into(), "cas-a1".into(), DependencyType::RequiresStart)).unwrap();
+    rusqlite::Connection::open(prowl.machine.cas_dir.join("cas.db")).unwrap().execute_batch(
+        "DELETE FROM dependencies WHERE from_id IN ('cas-a1','cas-d2');
+         DELETE FROM tasks WHERE id IN ('cas-a1','cas-d2');",
+    ).unwrap();
+
+    let proposed = soundwave
+        .factory(json!({"id": EPIC, "target": "prowl", "mine": csv(&SOUNDWAVE_TAKES), "theirs": csv(&PROWL_TAKES)}))
+        .await.unwrap();
+    let id = split_id(&proposed);
+    assert_eq!(prowl.tick().await.delivered, 1);
+    let accept = json!({"id": id, "decision": "accept"});
+
+    let missing_rows = "sync pending for cas-d2, cas-a1.";
+    let missing_links = "sync pending for cas-d2 (link to cas-e100), cas-a1 (link to cas-e100).";
+    for missing in [missing_rows, missing_links] {
+        let refused = prowl.factory(accept.clone()).await.unwrap_err();
+        assert!(refused.contains(missing) && refused.contains("`cas cloud sync`"), "{refused}");
+        for child in SOUNDWAVE_TAKES {
+            assert_eq!(cloud_holder(&cloud, child).as_deref(), Some("sw"), "{child}");
+        }
+        for child in PROWL_TAKES {
+            assert_eq!(cloud_holder(&cloud, child), None, "{child}");
+        }
+        let split = cas_store::get_epic_split(&prowl.machine.cas_dir, &id).unwrap().unwrap();
+        assert_eq!(split.state, cas_store::SplitState::Pending);
+        assert!(cloud.messages_to("sw").is_empty());
+        if missing == missing_rows {
+            // The rows arrive ahead of their dependencies.
+            let tasks = cas::store::open_task_store_local(&prowl.machine.cas_dir).unwrap();
+            for child in ["cas-a1", "cas-d2"] {
+                tasks.add(&source.get(child).unwrap()).unwrap();
+            }
+        }
+    }
+
+    sync_tasks(&soundwave, &prowl);
+    prowl.factory(accept.clone()).await.unwrap();
+    for child in PROWL_TAKES {
+        assert_eq!(cloud_holder(&cloud, child).as_deref(), Some("pr"), "{child}");
+    }
+    let again = prowl.factory(accept).await.unwrap_err();
+    assert!(again.contains("already accepted"), "{again}");
+    assert_eq!(cloud.messages_to("sw").len(), 1, "the proposer hears one acceptance");
+
+    let tasks = open_task_store(&prowl.machine.cas_dir).unwrap();
+    assert_eq!(tasks.get_parent_epic("cas-d2").unwrap().unwrap().id, EPIC);
+    let gated = prowl.start("cas-d2", false).await.unwrap_err();
+    assert!(gated.contains("requires_start dependencies are still open: cas-a1"), "{gated}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn epic_split_reject_notifies_and_releases_requester_cas_ae81() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

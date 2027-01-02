@@ -1054,6 +1054,41 @@ pub fn propose(
     Ok(out)
 }
 
+/// Refuse a split whose tasks, or their links to its epic, have not synced
+/// here yet: without the links a child's start gates are unknown.
+fn require_synced(tasks: &dyn cas_store::TaskStore, split: &EpicSplit) -> Result<(), String> {
+    let mut missing = Vec::new();
+    let shares = split.mine.iter().chain(&split.theirs).filter(|id| **id != split.epic_id);
+    for id in std::iter::once(&split.epic_id).chain(shares) {
+        match tasks.get(id) {
+            Err(cas_store::StoreError::TaskNotFound(_)) => missing.push(id.clone()),
+            Err(error) => return Err(error.to_string()),
+            Ok(_) if *id == split.epic_id => {}
+            Ok(_) => {
+                let linked = tasks.get_dependencies(id).map_err(|error| error.to_string())?
+                    .iter().any(|dep| dep.dep_type == DependencyType::ParentChild && dep.to_id == split.epic_id);
+                if !linked {
+                    missing.push(format!("{id} (link to {})", split.epic_id));
+                }
+            }
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "epic split {} is still pending, and nothing was claimed: sync pending for {}.\n\
+         Ask {}@{} to run `cas cloud sync`, run it here too, then accept again before {}: \
+         factory action=epic_split id={} decision=accept",
+        split.id,
+        missing.join(", "),
+        split.peer_name,
+        split.peer_machine,
+        split.expires_at.format("%H:%M UTC"),
+        split.id,
+    ))
+}
+
 /// Answer incoming proposal `id`: accept (claiming only this side's share)
 /// or reject.
 pub fn answer(
@@ -1135,6 +1170,7 @@ pub fn answer(
 
     let tasks = crate::store::open_task_store(cas_root)
         .map_err(|error| format!("could not open the task store: {error}"))?;
+    require_synced(tasks.as_ref(), &split)?;
     for task_id in split.mine.iter().chain(&split.theirs) {
         let task = tasks.get(task_id).map_err(|error| error.to_string())?;
         validate_slack_share_issuer(cas_root, &task, &split.peer_agent_id)?;

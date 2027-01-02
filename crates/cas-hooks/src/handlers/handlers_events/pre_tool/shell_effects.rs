@@ -473,8 +473,10 @@ fn conditional_arithmetic(source: &str, lexed: &ShellLexed) -> Result<(), &'stat
                             let (Some(ShellToken::Word(left)), Some(ShellToken::Word(right))) =
                                 (lexed.tokens.get(at - 1), lexed.tokens.get(at + 1).filter(|_| at + 1 < end))
                             else { return Err("an unresolved conditional operand"); };
-                            numeric_arithmetic(left)?;
-                            numeric_arithmetic(right)?;
+                            // The shell's own exit status is always a number.
+                            for (side, text) in [(at - 1, left), (at + 1, right)] {
+                                if !matches!(raw(side), "$?" | "\"$?\"") { numeric_arithmetic(text)?; }
+                            }
                             at += 1;
                             operand = false;
                         } else if !operand && other_binary(word) {

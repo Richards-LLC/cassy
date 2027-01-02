@@ -800,6 +800,8 @@ fn agent_shell_cannot_run_operator_policy_commands_body() {
         "[[ 1 -eq 1 ]]",
         "test 1 -eq 1",
         "test -n -eq",
+        "true; [[ $? -eq 0 ]] && echo double-ok",
+        "true; test $? -eq 0 && echo test-ok",
         "echo '[[ x -eq 0 ]]'",
         "echo \"${b[0]}\"",
         "echo \"${s:0:2}\"",

@@ -291,6 +291,10 @@ You took (claimed in Cassy Cloud): cas-5c11, cas-bfa7
 qa-6f85-a-29dfcb keeps: cas-fffe, cas-36bd — starting those here is refused.
 ```
 
+If B has not synced every task the split names, accepting first fetches the
+missing ones from Cassy Cloud. Any still missing are named, nothing is claimed,
+and the proposal stays open: A runs `cas cloud push`, then B accepts again.
+
 From then on, A's start or spawn on B's share is refused:
 
 ```text

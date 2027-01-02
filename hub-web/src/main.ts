@@ -37,7 +37,7 @@ import { HistoryPageState, ConversationHistory, supervisorWorking, waitingQuesti
 import { gridPlaceholder, threadBeforePanes } from "./early-thread";
 import { arrivalStore, catalogCacheStore, validCachedSession, readMarkStore, draftStore, pendingSendStore, purgeConversations, type Arrivals, type Draft, type PendingSend } from "./conversation-store";
 import { drainHeld, HeldSendFlushes } from "./held-send-flush";
-import { CommanderJournal, REPLY_WRITE_BATCH, credentialFence, deliveryScope as makeDeliveryScope, scopeKey, type CredentialFence, type DeliveryScope } from "./commander-journal";
+import { CommanderJournal, REPLY_WRITE_BATCH, credentialFence, deliveryScope as makeDeliveryScope, scopeKey, type CredentialFence, type DeliveryScope, type JournalWrite } from "./commander-journal";
 import { loadDismissedAsks, saveDismissedAsks, type DismissedAsksStorage } from "./dismissed-asks";
 import { ConversationView, emptyActivityText, registerReplyImageResolver, type TurnRenderContext } from "./conversation-view";
 import type { ArtifactViewResult } from "./artifact-open";
@@ -3704,7 +3704,8 @@ function readmitCredential(machine: StoredMachine): void {
   void sendJournal.readmit(deliveryScope(machine, "readmit"), fence).then((cleared) => { if (cleared) sendJournal.onChange?.(); });
 }
 
-function journalRefusal(result: "too-long" | "blocked" | "not-saved", machine: StoredMachine): string {
+function journalRefusal(result: Exclude<JournalWrite, "kept">, machine: StoredMachine): string {
+  if (result === "full") return "Too many messages in this conversation are still unsent or unconfirmed, so this one was not sent. Wait for one to be delivered, cancel a waiting one, or retry, edit or dismiss one that was not sent or confirmed.";
   if (result === "too-long") return "This message is too long to keep in browser storage. Edit it before sending.";
   if (result === "blocked") return `${pairingRefusal(machine.label)} This browser stopped keeping its messages when the pairing was refused; re-pair, then send it.`;
   const reason = sendJournal.storageFailure ? ` (${sendJournal.storageFailure})` : "";
@@ -3745,12 +3746,20 @@ function persistPendingSends(): Promise<void> {
 function restoreStoredSends(machine: StoredMachine): void {
   if (!removals.has(machine.id) || restoredMachines.has(machine.id)) return;
   const restore = (async () => {
+    let refused: Exclude<JournalWrite, "kept"> | undefined;
     for (const [key, sends] of [...storedSends]) {
       if (!key.startsWith(`${machine.id}:`) || conversationPersistenceBlocked.has(machine.id)) continue;
       const session = key.slice(machine.id.length + 1);
-      await sendJournal.importLegacy(deliveryScope(machine, session), sends, credentialFence(machine));
+      const result = await sendJournal.importLegacy(deliveryScope(machine, session), sends, credentialFence(machine));
+      if (result !== "kept") { refused = result; continue; }
       sendStore.save(key, []);
       storedSends.delete(key);
+    }
+    if (refused) {
+      // The originals are still in the old store. The next send or reload retries the move.
+      restoredMachines.delete(machine.id);
+      showComposerStatus(refused === "blocked" ? journalRefusal(refused, machine)
+        : "Browser storage could not move your earlier unsent messages. They are still saved; send again or reload to retry.", "error");
     }
     await hydrateJournal(machine);
   })().catch(() => { showComposerStatus("Browser storage could not restore kept messages. Retry before sending.", "error"); });
@@ -4035,6 +4044,7 @@ function supervisorPhrase(machineId: string, session: string): string {
 }
 
 async function deliverSupervisorMessage(machine: StoredMachine, session: string, supervisor: string, text: string, destination: { birth?: string; databaseId?: string; attach?: AttachSnapshot }, release: () => void, replyTo?: number, retryOf?: string, editOf?: string, reportTextError?: (message: string) => void): Promise<boolean> {
+  restoreStoredSends(machine);
   await restoredMachines.get(machine.id);
   if (!sessionIsUp(machine.id, session) && !machineWillReconnect(machine.id)) {
     showComposerStatus(connectionStates.get(machine.id)?.authFailure ? `${pairingRefusal(machine.label)} Your message is kept; re-pair, then send it.` : outageRefusal(machine.label), "error", true);
@@ -4064,9 +4074,11 @@ async function deliverSupervisorMessage(machine: StoredMachine, session: string,
   const birth = destination.birth;
   const explicitLiveAttach = destination.attach;
   const send: PendingSend = { id: clientRef, target: supervisor, text, state: "held", at, heldAt: at, session, ...(birth === undefined ? {} : { sessionStartedAt: birth }), ...(replyTo === undefined ? {} : { replyTo }) };
+  // An edit replaces its refused message in one write, so it needs no free place in a full queue.
+  const replaced = editOf ? history.pendingSends().filter(item => item.id === editOf && item.state === "error") : [];
   const result = retryOf
     ? await sendJournal.retry(scope, retryOf, credentialFence(machine), send)
-    : await sendJournal.reconcile(scope, [], [send], credentialFence(machine));
+    : await sendJournal.reconcile(scope, replaced, [send], credentialFence(machine));
   if (result === "delivered") {
     const snapshot = await sendJournal.read(scope);
     history.synchronizePending(snapshot.sends, Date.now(), snapshot.receipts);

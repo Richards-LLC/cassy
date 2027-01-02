@@ -110,6 +110,7 @@ impl AttentionInputs {
                 }
             };
             if report.confirmed_at.is_some()
+                || report.retired_at.is_some()
                 || report
                     .recipient_receipt
                     .is_some_and(cas_store::SurfacingSource::is_surfaced)

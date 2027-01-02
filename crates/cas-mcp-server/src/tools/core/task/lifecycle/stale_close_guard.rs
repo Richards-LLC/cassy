@@ -104,6 +104,7 @@ pub fn reply_discharges_halt(
     reply_enqueued_at: chrono::DateTime<chrono::Utc>,
 ) -> bool {
     report.confirmed_at.is_some()
+        || report.retired_at.is_some()
         || report.assumed_seen_at.is_some()
         || report
             .delivered_at

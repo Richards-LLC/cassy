@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::Context;
 
 use crate::cli::Cli;
+use crate::cloud::sync_queue::QueueRebuildStatus;
 use crate::cloud::{CloudConfig, SyncQueue};
 use crate::store::{open_agent_store, open_task_store_local};
 use crate::ui::components::Formatter;
@@ -176,6 +177,7 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
         anyhow::ensure!(
             !args.purge_team_owned
                 && !args.purge_pull_echoes
+                && !args.rebuild
                 && !args.dry_run
                 && args.ids.is_empty()
                 && !args.verbose
@@ -190,7 +192,7 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
     }
 
     if let Some(CloudQueueCommand::MigrateToTeam { apply }) = args.command {
-        anyhow::ensure!(!args.purge_team_owned && !args.clear && !args.retry && args.prune.is_none(),
+        anyhow::ensure!(!args.purge_team_owned && !args.rebuild && !args.clear && !args.retry && args.prune.is_none(),
             "migrate-to-team cannot be combined with queue maintenance flags");
         let team_rows = (|| {
             let team = CloudConfig::load_from_cas_dir(cas_root).ok()?.active_team_id()?;
@@ -199,11 +201,22 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
         })();
         return execute_queue_migrate_to_team(cas_root, cli.json, apply, team_rows.as_ref().map(|(t, d)| (t.as_slice(), d.as_slice())), &mut io::stdout());
     }
-    let queue = SyncQueue::open(cas_root)?;
-    queue.init()?;
+    let queue = if args.dry_run {
+        SyncQueue::open_read_only(cas_root)?
+    } else {
+        let queue = SyncQueue::open(cas_root)?;
+        queue.init()?;
+        queue
+    };
 
     if args.purge_team_owned || args.purge_pull_echoes {
-        let config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
+        let config = if args.dry_run {
+            let mut config = CloudConfig::load_from_cas_dir(cas_root)?;
+            if let Ok(user) = CloudConfig::load_user() { config.inherit_credentials_from(&user); }
+            config
+        } else {
+            CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?
+        };
         let team_id = config.active_team_id().unwrap_or_default();
         let project_id = crate::cloud::resolve_canonical_id_for_sync(cas_root).unwrap_or_default();
         let (flag, reason) = if args.purge_pull_echoes {
@@ -217,7 +230,7 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
             }
             // Read-only: the team's current rows for this project.
             let syncer = crate::cloud::CloudSyncer::new_for_project(
-                std::sync::Arc::new(SyncQueue::open(cas_root)?),
+                std::sync::Arc::new(if args.dry_run { SyncQueue::open_read_only(cas_root)? } else { SyncQueue::open(cas_root)? }),
                 config.clone(),
                 crate::cloud::CloudSyncerConfig::default(),
                 project_id.clone(),
@@ -277,6 +290,10 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
             }
         }
         return Ok(());
+    }
+
+    if args.rebuild {
+        return execute_queue_rebuild(&queue, args, cli.json, &mut io::stdout());
     }
 
     // Handle clear operation
@@ -473,6 +490,51 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
         fmt.newline()?;
     }
 
+    Ok(())
+}
+
+pub(super) fn execute_queue_rebuild(queue: &SyncQueue, args: &CloudQueueArgs, json: bool, out: &mut dyn io::Write) -> anyhow::Result<()> {
+    let rows = queue.rebuild_payloads(&args.ids, args.dry_run)?;
+    let count = |status| rows.iter().filter(|row| row.status == status).count();
+    let stale = count(QueueRebuildStatus::Stale);
+    let refreshed = count(QueueRebuildStatus::Refreshed);
+    let current = count(QueueRebuildStatus::Current);
+    let skipped = count(QueueRebuildStatus::Skipped);
+    let unmatched: Vec<i64> = args.ids.iter().copied().filter(|id| rows.iter().all(|row| row.id != *id)).collect();
+    if json {
+        writeln!(out, "{}", serde_json::json!({
+            "status": "ok", "operation": "rebuild", "dry_run": args.dry_run,
+            "stale": stale, "refreshed": refreshed, "current": current, "skipped": skipped,
+            "unmatched_ids": unmatched, "rows": rows,
+        }))?;
+        return Ok(());
+    }
+    if args.dry_run {
+        writeln!(out, "Preview: {stale} stale, {current} current, {skipped} skipped")?;
+    } else {
+        writeln!(out, "Rebuilt: {refreshed} refreshed, {current} current, {skipped} skipped")?;
+    }
+    let mut shown: Vec<_> = rows.iter().collect();
+    shown.sort_by_key(|row| row.status == QueueRebuildStatus::Current);
+    for row in shown.iter().take(args.limit) {
+        let status = match row.status {
+            QueueRebuildStatus::Current => "current",
+            QueueRebuildStatus::Stale => "stale",
+            QueueRebuildStatus::Refreshed => "refreshed",
+            QueueRebuildStatus::Skipped => "skipped",
+        };
+        let reason = row.reason.as_deref().map(|reason| format!(" ({reason})")).unwrap_or_default();
+        writeln!(out, "{} {status}: {} {}{reason}", row.id, row.entity_type, row.entity_id)?;
+    }
+    if shown.len() > args.limit {
+        writeln!(out, "{} more rows; use --json for all IDs.", shown.len() - args.limit)?;
+    }
+    for id in &unmatched {
+        writeln!(out, "{id} not found: no queued task, memory, rule or skill upload has this ID")?;
+    }
+    if !args.dry_run && refreshed > 0 {
+        writeln!(out, "Retry counts and revision conflicts are unchanged.")?;
+    }
     Ok(())
 }
 

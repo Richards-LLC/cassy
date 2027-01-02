@@ -9,7 +9,10 @@ use chrono::Utc;
 use fs2::FileExt;
 use rusqlite::{OptionalExtension, params};
 
-use crate::cloud::sync_queue::queue_ops::{remove_legacy_team_upsert_row, upsert_queue_row};
+use crate::cloud::sync_queue::queue_ops::{
+    keep_revision_conflict, remove_legacy_team_upsert_row, take_legacy_revision_conflict,
+    upsert_queue_row,
+};
 use crate::cloud::sync_queue::{EntityType, SyncOperation, SyncQueue};
 use crate::error::CasError;
 
@@ -864,6 +867,12 @@ impl SyncQueue {
             .as_deref()
             .map(|team_id| (team_id, intent.previous_project_id.as_deref()));
         let current_route = current_team_id.map(|team_id| (team_id, current_project_id));
+        let legacy_conflict = match current_route {
+            Some((team_id, Some(_))) if authored_here => {
+                take_legacy_revision_conflict(&tx, EntityType::Task, &intent.entity_id, team_id)?
+            }
+            _ => None,
+        };
         if authored_here
             && previous_route != current_route
             && let Some((team_id, project_id)) = previous_route
@@ -889,6 +898,16 @@ impl SyncQueue {
                 team_id,
                 project_id,
             )?;
+            if let Some(outcome) = legacy_conflict {
+                keep_revision_conflict(
+                    &tx,
+                    EntityType::Task,
+                    &intent.entity_id,
+                    team_id,
+                    project_id,
+                    outcome.as_deref(),
+                )?;
+            }
         }
 
         tx.execute(

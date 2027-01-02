@@ -185,8 +185,9 @@ pub use delivery_store::{
 };
 pub use epic_split_store::{
     EPIC_SPLIT_DECISION_SCHEMA_STATEMENTS, EPIC_SPLIT_RELEASE_SCHEMA_STATEMENTS,
-    EPIC_SPLIT_SCHEMA_STATEMENTS, EpicSplit, SplitDirection, SplitState, decide_epic_split,
-    decide_epic_split_by, finish_epic_split_work, get_epic_split, insert_epic_split,
+    EPIC_SPLIT_SCHEMA_STATEMENTS, EPIC_SPLIT_START_GATE_SCHEMA_STATEMENTS, EpicSplit, SplitDirection, SplitState, decide_epic_split,
+    decide_epic_split_by, finish_epic_split_work, get_epic_split,
+    get_epic_split_start_gates, insert_epic_split, insert_epic_split_start_gates,
     list_epic_split_child_releases, list_epic_splits, mark_epic_split_child_released,
     open_epic_splits, pending_epic_split_work,
 };

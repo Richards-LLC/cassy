@@ -905,7 +905,9 @@ async fn epic_split_accept_waits_for_task_sync_gh_3001() {
     let soundwave = side(&cloud, "machine-soundwave", "sw", "soundwave");
     let prowl = side(&cloud, "machine-prowl", "pr", "prowl");
     let source = open_task_store(&soundwave.machine.cas_dir).unwrap();
-    source.add_dependency(&Dependency::new("cas-d2".into(), "cas-a1".into(), DependencyType::RequiresStart)).unwrap();
+    // The gate is outside the split, and only soundwave has it.
+    source.add(&Task::new("cas-gate".into(), "prerequisite".into())).unwrap();
+    source.add_dependency(&Dependency::new("cas-d2".into(), "cas-gate".into(), DependencyType::RequiresStart)).unwrap();
     rusqlite::Connection::open(prowl.machine.cas_dir.join("cas.db")).unwrap().execute_batch(
         "DELETE FROM dependencies WHERE from_id IN ('cas-a1','cas-d2');
          DELETE FROM tasks WHERE id IN ('cas-a1','cas-d2');",
@@ -918,11 +920,30 @@ async fn epic_split_accept_waits_for_task_sync_gh_3001() {
     assert_eq!(prowl.tick().await.delivered, 1);
     let accept = json!({"id": id, "decision": "accept"});
 
-    let missing_rows = "sync pending for cas-d2, cas-a1.";
-    let missing_links = "sync pending for cas-d2 (link to cas-e100), cas-a1 (link to cas-e100).";
-    for missing in [missing_rows, missing_links] {
+    let synced = cas::store::open_task_store_local(&prowl.machine.cas_dir).unwrap();
+    let arrive = |id: &str| synced.add(&source.get(id).unwrap()).unwrap();
+    let link = |id: &str| synced.add_dependency(
+        &Dependency::new(id.into(), EPIC.into(), DependencyType::ParentChild)).unwrap();
+    // The store refuses an edge to an absent task, so write this one directly.
+    let gate = || {
+        rusqlite::Connection::open(prowl.machine.cas_dir.join("cas.db")).unwrap().execute(
+            "INSERT INTO dependencies (from_id, to_id, dep_type, created_at)
+             VALUES ('cas-d2', 'cas-gate', 'requires_start', ?1)",
+            [chrono::Utc::now().to_rfc3339()],
+        ).unwrap();
+    };
+    // Each step is what one partial sync leaves behind.
+    let steps: [(&str, &dyn Fn()); 4] = [
+        ("for cas-d2, cas-a1, cas-d2 (start gate cas-gate), cas-gate.",
+            &|| { arrive("cas-a1"); arrive("cas-d2") }),
+        ("for cas-d2 (link to cas-e100), cas-a1 (link to cas-e100), cas-d2 (start gate cas-gate), cas-gate.",
+            &|| { link("cas-a1"); link("cas-d2") }),
+        ("for cas-d2 (start gate cas-gate), cas-gate.", &gate),
+        ("for cas-gate.", &|| {}),
+    ];
+    for (missing, arrives) in steps {
         let refused = prowl.factory(accept.clone()).await.unwrap_err();
-        assert!(refused.contains(missing) && refused.contains("`cas cloud sync`"), "{refused}");
+        assert!(refused.contains(&format!("Sync pending here {missing}")) && refused.contains("`cas cloud sync`"), "{refused}");
         for child in SOUNDWAVE_TAKES {
             assert_eq!(cloud_holder(&cloud, child).as_deref(), Some("sw"), "{child}");
         }
@@ -932,13 +953,7 @@ async fn epic_split_accept_waits_for_task_sync_gh_3001() {
         let split = cas_store::get_epic_split(&prowl.machine.cas_dir, &id).unwrap().unwrap();
         assert_eq!(split.state, cas_store::SplitState::Pending);
         assert!(cloud.messages_to("sw").is_empty());
-        if missing == missing_rows {
-            // The rows arrive ahead of their dependencies.
-            let tasks = cas::store::open_task_store_local(&prowl.machine.cas_dir).unwrap();
-            for child in ["cas-a1", "cas-d2"] {
-                tasks.add(&source.get(child).unwrap()).unwrap();
-            }
-        }
+        arrives();
     }
 
     sync_tasks(&soundwave, &prowl);
@@ -953,7 +968,32 @@ async fn epic_split_accept_waits_for_task_sync_gh_3001() {
     let tasks = open_task_store(&prowl.machine.cas_dir).unwrap();
     assert_eq!(tasks.get_parent_epic("cas-d2").unwrap().unwrap().id, EPIC);
     let gated = prowl.start("cas-d2", false).await.unwrap_err();
-    assert!(gated.contains("requires_start dependencies are still open: cas-a1"), "{gated}");
+    assert!(gated.contains("requires_start dependencies are still open: cas-gate"), "{gated}");
+}
+
+/// A proposal that lists no gates is not one that lists none existing, and a
+/// requester must already know the gates on what it takes.
+#[tokio::test(flavor = "multi_thread")]
+async fn epic_split_accept_needs_start_gate_evidence_gh_3001() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let cloud = FakeCloud::start();
+    let soundwave = side(&cloud, "machine-soundwave", "sw", "soundwave");
+    let prowl = side(&cloud, "machine-prowl", "pr", "prowl");
+    let request = json!({"id": EPIC, "target": "prowl", "mine": "cas-a1"});
+    open_task_store(&prowl.machine.cas_dir).unwrap().add_dependency(
+        &Dependency::new("cas-a1".into(), "cas-a2".into(), DependencyType::RequiresStart)).unwrap();
+    let id = split_id(&soundwave.factory(request).await.unwrap());
+    assert_eq!(prowl.tick().await.delivered, 1);
+    let accept = json!({"id": id, "decision": "accept"});
+    let refused = prowl.factory(accept.clone()).await.unwrap_err();
+    assert!(refused.contains("The proposal does not name cas-a1 (start gate cas-a2)."), "{refused}");
+
+    // As an older build's proposal is stored.
+    rusqlite::Connection::open(prowl.machine.cas_dir.join("cas.db")).unwrap()
+        .execute("DELETE FROM epic_split_start_gates", []).unwrap();
+    let refused = prowl.factory(accept).await.unwrap_err();
+    assert!(refused.contains("does not list its tasks' start gates"), "{refused}");
+    assert!(cloud.messages_to("sw").is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

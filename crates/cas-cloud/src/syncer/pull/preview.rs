@@ -229,8 +229,15 @@ impl PullPreview {
         self.waiting.iter().any(|edit| edit.entity_type == kind && edit.entity_id == id)
     }
 
-    fn add(&mut self, syncer: &CloudSyncer, row: Compared, planned: Planned) -> Result<(), CasError> {
+    fn add(&mut self, syncer: &CloudSyncer, row: Compared, mut planned: Planned) -> Result<(), CasError> {
         let Compared { kind, id, mut local, remote } = row;
+        if remote.is_some()
+            && let Some(entity) = EntityType::parse(kind)
+            && let Some(team) = syncer.pulled_team()
+            && syncer.queue.owned_by_another_team(entity, &id, &team)?
+        {
+            planned = Planned::held(crate::sync_queue::TEAM_OWNERSHIP_HELD);
+        }
         if let (Some((_, copy)), Some(entity)) = (&mut local, EntityType::parse(kind)) {
             copy.revision = syncer.queue.revision(entity, &id)?;
         }

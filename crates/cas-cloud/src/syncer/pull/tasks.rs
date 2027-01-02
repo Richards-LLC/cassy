@@ -946,6 +946,11 @@ impl CloudSyncer {
         if self.park_task_id_clash(store, &raw, &task, &project)? {
             return Err(CasError::Other(format!("Cloud holds a different task under {task_id}")));
         }
+        if let Some(team) = team.as_deref()
+            && self.queue.owned_by_another_team(EntityType::Task, task_id, team)?
+        {
+            return Err(CasError::Other(format!("another team owns task {task_id}")));
+        }
         if task.status != TaskStatus::AwaitingMerge {
             return Ok(Some(task.status));
         }

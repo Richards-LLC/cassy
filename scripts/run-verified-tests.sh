@@ -41,7 +41,9 @@ export CAS_TEST_CODEX_CONFIG_ROOT="${CAS_TEST_CODEX_CONFIG_ROOT:-${TMPDIR:-/tmp}
 
 if [[ -n "${VERIFIED_TEST_LOG:-}" ]]; then
     log="${VERIFIED_TEST_LOG}"
-    : >"${log}"
+    # Creating the log signals the start. Only its owner may read it; the
+    # subshell keeps this umask away from the tests.
+    (umask 077; : >"${log}")
     clean_log="$(mktemp "${TMPDIR:-/tmp}/verified-tests.XXXXXX")"
     trap 'rm -f "${clean_log}"; rm -rf "${codex_test_home}"' EXIT
 else

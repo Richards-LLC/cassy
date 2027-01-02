@@ -1231,6 +1231,8 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "tree-sitter",
+ "tree-sitter-rust",
  "unicode-normalization",
  "ureq",
  "url",

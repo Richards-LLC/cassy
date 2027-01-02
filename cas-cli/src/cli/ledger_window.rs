@@ -321,7 +321,7 @@ mod tests {
         retire("reused", "reused", AgentRole::Worker, "two");
         let emit = |key: &str, actor: &str, notice: Option<&str>, supersedes: Option<String>| {
             let mut event = cas_store::NewQualityEvent::new(key, serde_json::from_value(json!({
-                "kind": "turn", "woken_by": "daemon", "notice_kind": notice, "supersedes": supersedes, "actions": [],
+                "kind": "turn", "woken_by": "daemon", "notice_kind": notice, "supersedes": supersedes, "actions": ["answer"],
                 "no_op": false, "input_tokens": 1, "output_tokens": 1, "minutes": 1.0, "spend": {"harness": "codex"},
             })).unwrap());
             event.actor = Some(actor.into());

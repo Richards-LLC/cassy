@@ -18,20 +18,47 @@ pub struct RepairLimit {
     pub rejection_id: Option<String>,
     pub count: u64,
     pub failed_at: DateTime<Utc>,
+    /// One entry per recorded failed round, oldest first.
+    pub rejected_heads: Vec<(DateTime<Utc>, Option<String>)>,
     pub operator: Option<i64>,
+    pub repeated_blocker: bool,
+    pub negative_approach: bool,
 }
 
 /// The task's limit once it is reached. `failing` adds a failed review nobody
 /// has recorded yet, and `reason` may cite the operator like a decision note.
 pub fn repair_limit(cas_dir: &Path, task_id: &str, failing: bool, reason: &str) -> Result<Option<RepairLimit>> {
-    let conn = crate::shared_db::shared_connection(&cas_dir.join("cas.db"))?;
-    let conn = crate::shared_db::lock_connection(&conn)?;
-    repair_limit_with_conn(&conn, task_id, failing, reason)
+    Ok(RepairLimit::review_rounds(cas_dir, task_id, failing, reason)?.filter(RepairLimit::requires_operator))
+}
+
+impl RepairLimit {
+    /// Both holds use the same count, including returns later covered by a verdict.
+    pub fn review_rounds(cas_dir: &Path, task_id: &str, failing: bool, reason: &str) -> Result<Option<Self>> {
+        Ok(Self::read(cas_dir, task_id, failing, reason)?.filter(|rounds| rounds.count >= 2))
+    }
+
+    pub fn rejected_heads(cas_dir: &Path, task_id: &str) -> Result<Vec<(DateTime<Utc>, Option<String>)>> {
+        Ok(Self::read(cas_dir, task_id, false, "")?.map(|rounds| rounds.rejected_heads).unwrap_or_default())
+    }
+
+    pub fn review_scope_path(root: &Path, dispatch: &str) -> std::path::PathBuf {
+        root.join("verification-scopes").join(format!("{dispatch}.json"))
+    }
+
+    fn read(cas_dir: &Path, task_id: &str, failing: bool, reason: &str) -> Result<Option<Self>> {
+        let conn = crate::shared_db::shared_connection(&cas_dir.join("cas.db"))?;
+        let conn = crate::shared_db::lock_connection(&conn)?;
+        repair_limit_with_conn(&conn, task_id, failing, reason)
+    }
+
+    pub fn requires_operator(&self) -> bool {
+        self.count >= MAX_FAILED_ROUNDS as u64
+    }
 }
 
 /// Refuse the write that would start another round of a stopped task.
 pub(crate) fn admit_round_with_conn(conn: &Connection, task_id: &str, reason: &str) -> Result<()> {
-    match repair_limit_with_conn(conn, task_id, false, reason)? {
+    match repair_limit_with_conn(conn, task_id, false, reason)?.filter(RepairLimit::requires_operator) {
         Some(RepairLimit { rejection_id, count, operator: None, .. }) =>
             Err(StoreError::RepeatReviewRequired { task_id: task_id.to_owned(), rejection_id, count }),
         _ => Ok(()),
@@ -63,17 +90,36 @@ pub(crate) fn advisory_only(conn: &Connection) -> Result<bool> {
     Ok(true)
 }
 
+// A pre-merge scope identifies the source even when the repository proof
+// describes a synthetic integration commit.
+fn reviewed_head(conn: &Connection, dispatch: Option<&str>, proof: Option<&str>) -> Option<String> {
+    if let Some(root) = conn.path().and_then(|path| Path::new(path).parent())
+        && let Some(dispatch) = dispatch
+        && let Ok(bytes) = std::fs::read(RepairLimit::review_scope_path(root, dispatch))
+        && let Ok(scope) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(head) = scope["head"].as_str().filter(|s| !s.is_empty())
+    { return Some(head.to_owned()); }
+    let proof: cas_types::RepositoryProofBoundary = serde_json::from_str(proof?).ok()?;
+    proof.peer_premerge.map(|peer| peer.receipt.source_sha)
+        .or_else(|| proof.anchor_commits.last().cloned())
+        .or(Some(proof.head_commit)).filter(|head| !head.is_empty())
+}
+
 fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reason: &str) -> Result<Option<RepairLimit>> {
     if advisory_only(conn)? { return Ok(None); }
-    let mut verdicts: Vec<(String, String, DateTime<Utc>, Option<String>)> = Vec::new();
+    let mut verdicts = Vec::new();
     if conn.table_exists(None, "verifications")? {
         let mut query = conn.prepare_cached(
-            "SELECT v.id, v.status, v.created_at, d.repository_proof FROM verifications v
+            "SELECT v.id, v.status, v.created_at, d.repository_proof, v.status_detail, v.dispatch_id FROM verifications v
              LEFT JOIN verification_dispatches d ON d.id = v.dispatch_id
              WHERE v.task_id = ?1 AND v.status IN ('approved', 'rejected')")?;
-        for row in query.query_map([task_id], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?, row.get(3)?)))? {
-            let (id, status, at, proof) = row?;
-            verdicts.push((id, status, time(&at)?, proof));
+        for row in query.query_map([task_id], |row| Ok((
+            row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?,
+        )))? {
+            let (id, status, at, proof, detail, dispatch) = row?;
+            let head = reviewed_head(conn, dispatch.as_deref(), proof.as_deref());
+            verdicts.push((id, status, time(&at)?, head, cas_types::Verification::rejection_from_detail(detail.as_deref())));
         }
     }
     let mut events: Vec<(DateTime<Utc>, serde_json::Value)> = Vec::new();
@@ -86,51 +132,73 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
             if let Ok(metadata) = serde_json::from_str(&metadata) { events.push((time(&at)?, metadata)); }
         }
     }
-    let approved = verdicts.iter().filter(|(_, status, ..)| status == "approved").map(|(_, _, at, _)| *at).max();
-    let rejected = || verdicts.iter().filter(|(_, status, at, _)| status == "rejected" && Some(*at) > approved);
-    let failed: Vec<_> = events.iter().filter(|(at, event)| event["supervisor_return"]["rejection"] == true && Some(*at) > approved).collect();
+    let approved = verdicts.iter().filter(|(_, status, ..)| status == "approved").map(|(_, _, at, ..)| *at).max();
+    let rejected = || verdicts.iter().filter(|(_, status, at, ..)| status == "rejected" && Some(*at) > approved);
+    let mut failed: Vec<_> = events.iter().filter(|(at, event)| event["supervisor_return"]["rejection"] == true && Some(*at) > approved).collect();
     let returns = || events.iter().filter(|(_, event)| event["supervisor_return"].is_object() && event["supervisor_return"]["held"] != true);
-    let ruled = |event: &serde_json::Value| [&event["supervisor_decision"], &event["owner_decision"]].iter().any(|note| note.as_str()
-        .is_some_and(|note| note.lines().any(|line| line.trim().to_ascii_lowercase().starts_with("approach:"))));
-    // A refused return and the verdict later recorded for that version are one
-    // round, at the time of the return. No new version is taken up before a
-    // ruling, so only after one does the verdict have to name the same head.
-    let recounts = |at: DateTime<Utc>, proof: Option<&str>| failed.iter().any(|(held, event)| {
-        let event = &event["supervisor_return"];
-        event["held"] == true && *held < at && !returns().any(|(returned, _)| returned > held && *returned < at)
-            && (event["head"].as_str().is_some_and(|head| proof.is_some_and(|proof| proof.contains(head)))
-                || !events.iter().any(|(noted, note)| noted > held && *noted < at && ruled(note)))
-    });
-    let failures: Vec<_> = failed.iter().map(|(at, _)| *at)
-        .chain(rejected().filter(|(_, _, at, proof)| !recounts(*at, proof.as_deref())).map(|(_, _, at, _)| *at)).collect();
-    let count = failures.len() + usize::from(failing);
-    if count < MAX_FAILED_ROUNDS { return Ok(None); }
-    let newest = failures.iter().max().copied();
+    // A held outside review and its verdict are one round in either order.
+    // Pair exact identities before task-only records, once per verdict.
+    failed.sort_by_key(|(at, event)| (event["supervisor_return"]["head"].as_str().is_none(), *at));
+    let mut unmatched: Vec<_> = rejected().map(|(_, _, at, head, _)| (*at, head.clone())).collect();
+    let mut rejected_heads = Vec::new();
+    for (at, event) in failed {
+        let review = &event["supervisor_return"];
+        let head = review["head"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        if review["held"] == true
+            && let Some((index, _)) = unmatched.iter().enumerate()
+                .filter(|(_, (time, candidate))| {
+                    (candidate.is_none() || head.is_none() || candidate == &head)
+                        && !returns().any(|(returned, _)| returned > at.min(time) && returned < at.max(time))
+                })
+                .min_by_key(|(_, (time, candidate))| (head.is_some() && candidate.is_none(), (*time - *at).abs()))
+        {
+            let (time, candidate) = unmatched.remove(index);
+            rejected_heads.push((time.max(*at), head.or(candidate)));
+        } else {
+            rejected_heads.push((*at, head));
+        }
+    }
+    rejected_heads.extend(unmatched);
+    rejected_heads.sort_by_key(|(at, _)| *at);
+    let count = rejected_heads.len() + usize::from(failing);
+    if count == 0 { return Ok(None); }
+    let newest = rejected_heads.last().map(|(at, _)| *at);
+    let negative_approach = rejected().any(|(.., facts)| facts.stands == Some(false));
+    let mut seen = std::collections::HashMap::new();
+    let repeated_blocker = rejected().any(|(id, .., facts)| facts.blockers.iter().flatten()
+        .any(|key| seen.insert(key, id).is_some_and(|previous| previous != id)));
+
     // A failure nobody has recorded always stops first: no answer can be older than its question.
     let mut operator = None;
-    if !failing {
+    if count >= MAX_FAILED_ROUNDS && !failing {
         // The return that used the operator's message started the round it allows.
         operator = returns().filter(|(at, _)| Some(*at) >= newest)
             .find_map(|(_, event)| event["supervisor_return"]["operator"].as_i64());
-        let decisions = events.iter().filter(|(at, _)| Some(*at) > newest)
-            .flat_map(|(_, event)| [&event["supervisor_decision"], &event["owner_decision"]]).filter_map(|note| note.as_str());
-        for id in decisions.chain([reason]).flat_map(cited_messages) {
-            if operator.is_none() && operator_allows(conn, id, task_id, newest)? { operator = Some(id); }
-        }
+        let decision = events.iter().filter(|(at, _)| Some(*at) > newest)
+            .filter_map(|(at, event)| {
+                let note = event["supervisor_decision"].as_str().or(event["owner_decision"].as_str())?;
+                Some((*at, ruling_line(note)?))
+            }).max_by_key(|(at, _)| *at);
+        if operator.is_none()
+            && let Some(line) = ruling_line(reason).or_else(|| decision.map(|(_, line)| line))
+            && let Some((ruling, message)) = line.rsplit_once("operator #")
+            && (ruling.starts_with("simplify ") || ruling.starts_with("keep ") && !negative_approach && !repeated_blocker)
+            && let Some(id) = message_id(message)
+            && operator_allows(conn, id, task_id, newest)?
+        { operator = Some(id); }
     }
     Ok(Some(RepairLimit {
-        rejection_id: rejected().max_by_key(|(_, _, at, _)| *at).map(|(id, ..)| id.clone()),
-        count: count as u64, failed_at: newest.unwrap_or_else(Utc::now), operator,
+        rejection_id: rejected().max_by_key(|(_, _, at, ..)| *at).map(|(id, ..)| id.clone()),
+        count: count as u64, failed_at: newest.unwrap_or_else(Utc::now), rejected_heads, operator, repeated_blocker, negative_approach,
     }))
 }
 
-/// The messages a ruling cites: a line `approach: <ruling> operator #<message id>`.
-fn cited_messages(text: &str) -> Vec<i64> {
-    text.lines().filter_map(|line| {
+fn ruling_line(text: &str) -> Option<String> {
+    text.lines().rev().find_map(|line| {
         let line = line.trim().to_ascii_lowercase();
-        let (_, id) = line.strip_prefix("approach:")?.rsplit_once("operator #")?;
-        message_id(id)
-    }).collect()
+        let ruling = line.strip_prefix("approach:")?.trim_start();
+        matches!(ruling.split_whitespace().next()?, "keep" | "simplify" | "drop").then(|| ruling.to_owned())
+    })
 }
 
 fn message_id(text: &str) -> Option<i64> {

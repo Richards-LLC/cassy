@@ -31,11 +31,13 @@ pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u
              {} (build the simplest safe version); {} (solve it another way); {} (build the same approach, with every finding fixed).",
             note("simplify"), note("drop"), note("keep <why the simplest safe version is not enough>"))
     } else {
-        format!("No repair goes out and no new version parks until you rule on the approach. \
+        String::from("No repair goes out and no new version parks until you rule on the approach. \
              Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. \
-             Then put one line in the request_changes reason or in a decision note: `approach: keep <why the simplest safe version is not enough>`, \
-             `approach: simplify` (build the simplest safe version) or `approach: drop`. If you keep it, fix every finding in one repair. \
-             No review named a simplest version? Run verification action=review_prompt task_id={task_id}.")
+             In request_changes or a decision note, write `approach: simplify` or `approach: keep <why>`. \
+             Include separate lines for `candidate: <full SHA>`, `source: <full delivered path>`, `worker: <worker name>`, \
+             `correction: <change>` and `rationale: <distinct reason>`. For a delivery without a commit, omit `candidate:` and \
+             use the recorded external reference or artifact as `source:`. Reference the worker without copying transcript text. \
+             If you proceed, fix every finding in one repair. `approach: drop` holds the repair for cancellation.")
     };
     held(task_id, rejection_id, count, versions, crate::gates::tag("G-172", format!("{}: {task_id} has {count} rejections.{} {choices}", if solo { "DECISION NEEDED" } else { "SUPERVISOR DECISION" }, growth(versions))))
 }

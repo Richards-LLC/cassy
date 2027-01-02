@@ -57,8 +57,20 @@ fn sanitized_verification_for_write(verification: &Verification) -> Verification
         VerificationProvenance::TaskVerifier | VerificationProvenance::SupervisorDirect
     ) {
         sanitized.sanitize_verifier_authored_content();
+    } else {
+        sanitized.identify_blockers();
     }
     sanitized
+}
+
+// Rejections have their own detail payload. Other statuses retain the
+// existing storage encoding, including pending and supervisor_call.
+fn status_detail(verification: &Verification) -> Option<String> {
+    if verification.is_rejected() {
+        serde_json::to_string(&verification.rejection).ok()
+    } else {
+        verification.status.storage_detail().map(str::to_owned)
+    }
 }
 
 fn validate_verification_authority_with_conn(
@@ -400,6 +412,7 @@ impl SqliteVerificationStore {
             dispatch_id: row.get(6)?,
             issuer_agent_id: row.get(7)?,
             status,
+            rejection: Verification::rejection_from_detail(detail.as_deref()),
             confidence: row.get(9)?,
             summary: row.get(10)?,
             files_reviewed,
@@ -426,6 +439,7 @@ impl SqliteVerificationStore {
                 let severity = IssueSeverity::from_str(&severity_str).unwrap_or_default();
 
                 Ok(VerificationIssue {
+                    prior_blocker: None,
                     impact: row.get::<_, Option<String>>(8)?.and_then(|value| serde_json::from_str(&value).ok()),
                     triage: serde_json::from_str(&row.get::<_, String>(7)?).unwrap_or_default(),
                     file: row.get(0)?,
@@ -476,6 +490,7 @@ impl SqliteVerificationStore {
             Ok((
                 vid,
                 VerificationIssue {
+                    prior_blocker: None,
                     impact: row.get::<_, Option<String>>(9)?.and_then(|value| serde_json::from_str(&value).ok()),
                     triage: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
                     file: row.get(1)?,
@@ -608,7 +623,7 @@ fn insert_verification_with_conn(conn: &Connection, verification: &Verification)
             files_reviewed_json,
             verification.duration_ms.map(|v| v as i64),
             verification.created_at.to_rfc3339(),
-            verification.status.storage_detail(),
+            status_detail(verification),
             verification.duration_source,
         ],
     )?;
@@ -807,7 +822,7 @@ pub fn update_system_verification(cas_dir: &Path, verification: &Verification) -
             verification.summary,
             files,
             verification.duration_ms.map(|v| v as i64),
-            verification.status.storage_detail(),
+            status_detail(verification),
             verification.duration_source,
         ],
     )?;
@@ -4488,7 +4503,7 @@ impl VerificationStore for SqliteVerificationStore {
                 files_reviewed_json,
                 verification.duration_ms.map(|v| v as i64),
                 verification.created_at.to_rfc3339(),
-                verification.status.storage_detail(),
+                status_detail(&verification),
                 verification.duration_source,
             ],
         )?;

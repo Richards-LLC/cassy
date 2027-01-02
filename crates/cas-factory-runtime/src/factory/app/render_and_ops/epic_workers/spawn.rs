@@ -1,5 +1,5 @@
 use super::spawn_base::{
-    EpicBasePublication, checkout_ref_for_spawn_base_observed, ensure_local_spawn_parent, unverified_lane_refusal,
+    lane_publication, checkout_ref_for_spawn_base_observed, ensure_local_spawn_parent, unverified_lane_refusal,
     epic_base_refresh_refusal, epic_has_no_task_deliveries, full_sha, lane_behind_trunk_notice,
     merge_parent_into_spawn_base, ref_exists, refuse_conflicting_divergence,
     refresh_epic_base_from_parent, short_sha, stale_legacy_slug_notice, stale_spawn_base_notice,
@@ -330,19 +330,12 @@ impl WorkerSpawnContext {
                                         .map_err(|error| anyhow::anyhow!("{}", epic_base_refresh_refusal(&error)))?;
                                 }
                             } else {
-                                let publication = if existing_remote {
-                                    EpicBasePublication::Published
-                                } else if matches!(observation.remote, Ok(None) | Ok(Some(false))) && !observation.previous_remote {
-                                    EpicBasePublication::Unpublished
-                                } else {
-                                    EpicBasePublication::Unverified
-                                };
                                 if let Some(notice) = refresh_epic_base_from_parent(
                                     &repo_root,
                                     &parent_branch,
                                     &parent,
                                     &parent_ref,
-                                    publication,
+                                    lane_publication(&observation.remote, observation.previous_remote),
                                     || epic_has_no_task_deliveries(&self.cas_dir, recorded_epic.as_ref().expect("managed epic"))
                                         .map_err(|error| error.to_string()),
                                 )

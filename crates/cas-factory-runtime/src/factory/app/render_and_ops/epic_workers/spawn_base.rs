@@ -714,7 +714,7 @@ pub fn preflight_spawn_base(
         && let Some(epic) = &recorded_epic
     {
         if verify_origin {
-            verify_managed_lane(&repo, &base, epic)?;
+            verify_managed_lane(cas_dir, &repo, &base, epic)?;
         }
         return Ok(notice);
     }
@@ -740,31 +740,64 @@ pub fn preflight_spawn_base(
     Ok(notice)
 }
 
-/// The refusals provisioning raises for a managed lane, without publishing or
-/// refreshing the lane itself.
-fn verify_managed_lane(repo: &std::path::Path, lane: &str, epic: &cas_types::Task) -> Result<(), String> {
+/// The refusals provisioning raises for a managed lane, without moving or
+/// publishing any ref.
+fn verify_managed_lane(
+    cas_dir: &std::path::Path,
+    repo: &std::path::Path,
+    lane: &str,
+    epic: &cas_types::Task,
+) -> Result<(), String> {
     let git = crate::worktree::GitOperations::new(repo.to_path_buf());
+    let refused = |error: String| epic_base_refresh_refusal(&error);
     let parent = epic.deliverables.work_target.as_ref()
         .map(|target| target.target_branch.trim())
         .filter(|parent| !parent.is_empty() && *parent != lane);
-    // Also fetches the parent compared below.
+    // Also fetches the lane and the parent compared below.
     let observation = git.observe_epic_publication(lane, parent);
-    if !ref_exists(repo, lane) {
-        match &observation.remote {
-            Ok(Some(true)) => {}
-            Err(error) => return Err(unverified_lane_refusal(lane, error)),
-            Ok(_) => return Err(crate::worktree::GitOperations::missing_epic_branch_message(
+    let published = matches!(observation.remote, Ok(Some(true)));
+    let local = ref_exists(repo, lane);
+    if !local && !published {
+        return Err(match &observation.remote {
+            Err(error) => unverified_lane_refusal(lane, error),
+            Ok(_) => crate::worktree::GitOperations::missing_epic_branch_message(
                 lane, epic.deliverables.epic_branch_origin.as_ref(), observation.previous_remote,
-            )),
+            ),
+        });
+    }
+    let remote = format!("origin/{lane}");
+    let mut tip = lane;
+    let mut preserve = false;
+    if published {
+        let ahead = if local { commits_behind(repo, &remote, lane).unwrap_or(0) } else { 0 };
+        let behind = if local { commits_behind(repo, lane, &remote).unwrap_or(0) } else { 0 };
+        preserve = ahead > 0 && behind > 0;
+        if ahead == 0 && behind > 0 {
+            git.advanceable_checkouts(lane).map_err(refused)?;
+        }
+        if !local || (ahead == 0 && behind > 0) {
+            tip = &remote;
         }
     }
-    if let Some(parent) = parent
-        && let Some(parent_ref) = git.shared_parent_ref(parent).map_err(|error| epic_base_refresh_refusal(&error))?
-        && ref_exists(repo, lane)
-    {
-        refuse_conflicting_divergence(repo, lane, &parent_ref).map_err(|error| epic_base_refresh_refusal(&error))?;
+    let Some(parent) = parent else { return Ok(()) };
+    let Some(parent_ref) = git.shared_parent_ref(parent).map_err(refused)? else { return Ok(()) };
+    if preserve {
+        let diverged = [(&*parent_ref, lane), (lane, &*parent_ref)]
+            .iter().all(|(from, to)| commits_behind(repo, from, to).is_some_and(|count| count > 0));
+        return if diverged { refuse_conflicting_divergence(repo, lane, &parent_ref).map_err(refused) } else { Ok(()) };
     }
-    Ok(())
+    plan_epic_refresh(
+        repo, lane, tip, &parent_ref, lane_publication(&observation.remote, observation.previous_remote),
+        || epic_has_no_task_deliveries(cas_dir, epic).map_err(|error| error.to_string()),
+    ).map(|_| ()).map_err(refused)
+}
+
+pub(super) fn lane_publication(remote: &Result<Option<bool>, String>, previous_remote: bool) -> EpicBasePublication {
+    match remote {
+        Ok(Some(true)) => EpicBasePublication::Published,
+        Ok(_) if !previous_remote => EpicBasePublication::Unpublished,
+        _ => EpicBasePublication::Unverified,
+    }
 }
 
 pub(super) fn unverified_lane_refusal(lane: &str, error: &impl std::fmt::Display) -> String {
@@ -1243,35 +1276,25 @@ pub(super) fn merge_parent_into_spawn_base(
     })
 }
 
-/// Fast-forward an epic's local base ref from the parent branch it recorded
-/// when the two histories are cleanly aligned. A spawned worker merges back
-/// into the epic ref, so updating *and publishing* that ref (rather than
-/// merely checking out the parent commit) keeps the new worker, later syncs,
-/// and the next spawning supervisor on the same integration history.
-///
-/// The parent is resolved from `origin/<parent>` whenever that shared ref is
-/// available before the relationship is tested. A local parent that is ahead
-/// of origin is refused rather than treated as authoritative: a worker must
-/// not be cut from an unpublished operator commit. A genuinely split
-/// epic/parent history is refused unless the lane is verified unpublished and
-/// its unique commits are already in trunk or it has no task deliveries. That
-/// stale planning lane resets to the parent, retaining its old graph for recovery.
-pub(super) fn refresh_epic_base_from_parent(
+/// The move an epic lane needs to contain its recorded parent.
+struct EpicRefresh {
+    epic_sha: String,
+    parent_sha: String,
+    reset_reason: Option<(&'static str, &'static str)>,
+    checkouts: Vec<crate::worktree::git::WorktreeInfo>,
+}
+
+/// Decide whether the lane at `tip` must move to `parent_ref`, refusing when it
+/// must and cannot. Read-only, so the enqueue check shares it with provisioning.
+fn plan_epic_refresh(
     repo_root: &std::path::Path,
     epic_branch: &str,
-    parent_branch: &str,
+    tip: &str,
     parent_ref: &str,
     publication: EpicBasePublication,
     no_task_deliveries: impl FnOnce() -> Result<bool, String>,
-) -> Result<Option<String>, String> {
-    if epic_branch == parent_branch
-        || !ref_exists(repo_root, epic_branch)
-        || !ref_exists(repo_root, parent_ref)
-    {
-        return Ok(None);
-    }
-
-    let epic_sha = full_sha(repo_root, epic_branch)
+) -> Result<Option<EpicRefresh>, String> {
+    let epic_sha = full_sha(repo_root, tip)
         .ok_or_else(|| format!("could not resolve epic base '{epic_branch}'"))?;
     let parent_sha = full_sha(repo_root, &parent_ref)
         .ok_or_else(|| format!("could not resolve recorded parent '{parent_ref}'"))?;
@@ -1322,7 +1345,7 @@ pub(super) fn refresh_epic_base_from_parent(
             }
         }
         if reset_reason.is_none() {
-            refuse_conflicting_divergence(repo_root, epic_branch, parent_ref)?;
+            refuse_conflicting_divergence(repo_root, tip, parent_ref)?;
             return Ok(None);
         }
     }
@@ -1330,31 +1353,45 @@ pub(super) fn refresh_epic_base_from_parent(
     // A ref update is invisible to any checkout that has this branch out:
     // inventory and guard those checkouts before moving the ref, then refresh
     // them after the compare-and-swap so spawn cannot strand a stale index.
-    let branch = epic_branch
-        .strip_prefix("refs/heads/")
-        .unwrap_or(epic_branch);
-    let checkouts = git.list_worktrees().map_err(|error| {
-        format!("could not inventory checkouts for epic base '{epic_branch}': {error}")
-    })?;
-    let checkouts: Vec<_> = checkouts
-        .into_iter()
-        .filter(|checkout| checkout.branch.as_deref() == Some(branch))
-        .collect();
-    for checkout in &checkouts {
-        let dirty = git.classify_dirty_status(&checkout.path).map_err(|error| {
-            format!(
-                "could not inspect checkout {} before advancing epic base '{epic_branch}': {error}",
-                checkout.path.display()
-            )
-        })?;
-        if dirty.is_blocked() {
-            return Err(format!(
-                "epic base '{epic_branch}' is checked out with tracked changes at {} ({})",
-                checkout.path.display(),
-                dirty.describe_blocking()
-            ));
-        }
+    let checkouts = git.advanceable_checkouts(epic_branch).map_err(|error| format!("epic base {error}"))?;
+    Ok(Some(EpicRefresh { epic_sha, parent_sha, reset_reason, checkouts }))
+}
+
+/// Fast-forward an epic's local base ref from the parent branch it recorded
+/// when the two histories are cleanly aligned. A spawned worker merges back
+/// into the epic ref, so updating *and publishing* that ref (rather than
+/// merely checking out the parent commit) keeps the new worker, later syncs,
+/// and the next spawning supervisor on the same integration history.
+///
+/// The parent is resolved from `origin/<parent>` whenever that shared ref is
+/// available before the relationship is tested. A local parent that is ahead
+/// of origin is refused rather than treated as authoritative: a worker must
+/// not be cut from an unpublished operator commit. A genuinely split
+/// epic/parent history is refused unless the lane is verified unpublished and
+/// its unique commits are already in trunk or it has no task deliveries. That
+/// stale planning lane resets to the parent, retaining its old graph for recovery.
+pub(super) fn refresh_epic_base_from_parent(
+    repo_root: &std::path::Path,
+    epic_branch: &str,
+    parent_branch: &str,
+    parent_ref: &str,
+    publication: EpicBasePublication,
+    no_task_deliveries: impl FnOnce() -> Result<bool, String>,
+) -> Result<Option<String>, String> {
+    if epic_branch == parent_branch
+        || !ref_exists(repo_root, epic_branch)
+        || !ref_exists(repo_root, parent_ref)
+    {
+        return Ok(None);
     }
+
+    let Some(EpicRefresh { epic_sha, parent_sha, reset_reason, checkouts }) =
+        plan_epic_refresh(repo_root, epic_branch, epic_branch, parent_ref, publication, no_task_deliveries)?
+    else {
+        return Ok(None);
+    };
+    let git = crate::worktree::GitOperations::new(repo_root.to_path_buf());
+    let branch = epic_branch.strip_prefix("refs/heads/").unwrap_or(epic_branch);
 
     let refname = if epic_branch.starts_with("refs/heads/") {
         epic_branch.to_string()

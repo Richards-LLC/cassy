@@ -480,24 +480,32 @@ fn clear_refusals(path: &Path, ids: &[String]) -> anyhow::Result<()> {
 
 /// Refusals about the branch a worker would be cut from. The daemon raises them
 /// while provisioning; the enqueue check can repeat them without a launch.
-const BASE_REFUSALS: [&str; 7] = [
+const BASE_REFUSALS: [&str; 9] = [
     "SPAWN BASE ", "SPAWN_TARGET_STALE", "EPIC BASE ", "EPIC BRANCH ", "epic branch ",
-    "spawn refused:", "Repository has no commits",
+    "spawn refused:", "Repository has no commits", "spawn base '", "previously published '",
 ];
 
 /// Key for the newest request ID an operator cleared; no refusal is this text.
 const CLEARED_THROUGH: &str = "";
 
+/// The refusal itself. The daemon stores it after the worker, project and CAS
+/// paths: `resolving spawn context for '<worker>' (...): <refusal>; <cleanup>`.
+fn base_refusal(text: &str) -> Option<&str> {
+    BASE_REFUSALS.iter()
+        .flat_map(|prefix| text.match_indices(prefix).map(|(at, _)| at))
+        .filter(|at| *at == 0 || text[..*at].ends_with(": "))
+        .min()
+        .map(|at| &text[at..])
+}
+
 pub fn is_base_refusal(text: &str) -> bool {
-    BASE_REFUSALS.iter().any(|prefix| text.starts_with(prefix))
+    base_refusal(text).is_some()
 }
 
 /// Git errors, commits and counts vary between identical base refusals, so the
 /// cause is the text before them. Any other refusal must match exactly.
 fn refusal_cause(text: &str) -> &str {
-    if !is_base_refusal(text) {
-        return text;
-    }
+    let Some(text) = base_refusal(text) else { return text };
     let end = [" failed", " because ", " (", ";", "\n"].iter().filter_map(|mark| text.find(mark)).min();
     &text[..end.unwrap_or(text.len())]
 }

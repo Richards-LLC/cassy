@@ -504,10 +504,39 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
     });
 }
 
+/// Fail one launch the way the daemon does: the provisioner resolves the spawn in
+/// its own process format, and the launcher's error is what the queue row keeps.
+#[cfg(unix)]
+fn provision_and_record_refusal(
+    f: &Fixture, runtime: &tokio::runtime::Runtime, session: &str, request: i64, task: &str,
+) {
+    use crate::ui::factory::{launch_provisioner_for_test, run_internal_provisioner};
+    use std::os::unix::fs::PermissionsExt;
+    let job = tempfile::tempdir().unwrap();
+    let (input, output, script) =
+        (job.path().join("input.json"), job.path().join("output.json"), job.path().join("provisioner"));
+    let context = serde_json::json!({
+        "worker_name": "round2-worker", "spawn_type": "named", "isolate": true, "task_id": task,
+        "project_path": f.repo, "cas_dir": f.root, "worktree_repo_root": null, "worktree_root": null,
+        "epic_branch": null, "current_epic_id": null, "factory_session": session,
+    });
+    std::fs::write(&input, serde_json::json!({
+        "build_hash": cas_sessions::session::build_hash(), "context": context,
+    }).to_string()).unwrap();
+    run_internal_provisioner(&input, &output).unwrap();
+    std::fs::write(&script, format!("#!/bin/sh\ncp '{}' \"$3\"\n", output.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let refusal = runtime.block_on(launch_provisioner_for_test(script, context)).err().unwrap().to_string();
+    assert!(refusal.starts_with("resolving spawn context for 'round2-worker'"), "{refusal}");
+    crate::ui::factory::daemon::runtime::queue_and_events::report_provision_failure(
+        &f.root, session, "supervisor", Some(request), "round2-worker", None, &refusal,
+    );
+}
+
+#[cfg(unix)]
 /// GH #3084: a supervisor kept relaunching against an origin that could not be fetched.
 #[test]
 fn repeated_origin_refusal_stops_launches_until_fixed_or_cleared_gh3084() {
-    use crate::ui::factory::daemon::runtime::queue_and_events::report_provision_failure;
     use cas_types::{Agent, AgentRole, Task, WorkTarget};
     use rmcp::handler::server::wrapper::Parameters;
 
@@ -540,15 +569,23 @@ fn repeated_origin_refusal_stops_launches_until_fixed_or_cleared_gh3084() {
             "action": "spawn_workers", "task_id": id, "cli": "grok", "isolate": true,
         }));
         let queue = crate::store::open_spawn_queue_store(&f.root).unwrap();
-        let launches = || queue.poll(SESSION, 10).unwrap();
+        // Ends each request it returns, so none holds a worker slot.
+        let launches = || {
+            let requests = queue.poll(SESSION, 10).unwrap();
+            for request in &requests {
+                queue.record_spawn_state(request.id, cas_store::SpawnLifecycleState::Stopped, None, None).unwrap();
+            }
+            requests
+        };
+        let refuse_launch = |f: &Fixture, id: &str| {
+            spawn(id).unwrap();
+            let request = queue.poll(SESSION, 10).unwrap().pop().unwrap();
+            provision_and_record_refusal(f, &runtime, SESSION, request.id, id);
+        };
 
         f.offline();
-        for id in ["cas-first", "cas-second"] {
-            spawn(id).unwrap();
-            let request = launches().pop().unwrap();
-            let refusal = f.app.prepare_worker_spawn(Some("round2-worker"), true, Some(id)).err().unwrap().to_string();
-            report_provision_failure(&f.root, SESSION, "supervisor", Some(request.id), "round2-worker", None, &refusal);
-        }
+        refuse_launch(f, "cas-first");
+        refuse_launch(f, "cas-second");
         let stopped = spawn("cas-first").unwrap_err();
         assert!(stopped.contains("fetch from origin for 'main' failed") && stopped.contains("STOP: refused 3 times"), "{stopped}");
         let staffed = call(serde_json::json!({"action": "staff_ready", "task_ids": ["cas-second"]})).unwrap();
@@ -573,5 +610,27 @@ fn repeated_origin_refusal_stops_launches_until_fixed_or_cleared_gh3084() {
         launches();
         spawn("cas-first").unwrap();
         assert_eq!(launches().len(), 1, "the operator cleared the stop");
+
+        // A lane that must move to contain its parent, checked out with an edit.
+        git(&f.repo, &["remote", "set-url", "origin", f.origin.to_str().unwrap()]);
+        let checkout = f.repo.parent().unwrap().join("lane");
+        git(&f.repo, &["worktree", "add", "-q", checkout.to_str().unwrap(), "epic/round2"]);
+        f.advance_parent();
+        let tracked = git(&checkout, &["ls-files"]).lines().next().unwrap().to_owned();
+        std::fs::write(checkout.join(&tracked), "unsaved edit").unwrap();
+        let state = || (git(&checkout, &["rev-parse", "HEAD"]), git(&checkout, &["status", "--porcelain"]),
+            std::fs::read_to_string(checkout.join(&tracked)).unwrap());
+        let before = state();
+        refuse_launch(f, "cas-round2-child");
+        refuse_launch(f, "cas-round2-child");
+        let stopped = spawn("cas-round2-child").unwrap_err();
+        assert!(stopped.contains("checked out with tracked changes") && stopped.contains("STOP: refused 3 times"), "{stopped}");
+        assert!(launches().is_empty());
+        assert_eq!(state(), before, "the edited checkout is untouched");
+
+        git(&checkout, &["checkout", "-q", "--", &tracked]);
+        spawn("cas-round2-child").unwrap();
+        assert_eq!(launches().len(), 1, "a clean lane starts work again");
+        assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), before.0, "checking moves no branch");
     });
 }

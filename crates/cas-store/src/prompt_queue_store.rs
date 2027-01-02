@@ -11745,7 +11745,8 @@ mod tests {
                 let report = store.message_delivery_report(id).unwrap().unwrap();
                 assert_eq!(report.pending_reason, Some(PendingReason::SupersededStale), "{path}");
                 assert!(report.pending_detail.as_deref().is_some_and(|detail| detail.contains(&task.id)), "{path}");
-                assert!(report.confirmed_at.is_some(), "resolved forensic row must be acknowledged: {path}");
+                assert!(report.retired_at.is_some(), "resolved forensic row must be retired: {path}");
+                assert!(report.confirmed_at.is_none(), "retirement is not an acknowledgement: {path}");
                 assert_eq!(store.recipient_receipt(id, "supervisor").unwrap(),
                     (path == "poll_repeat").then_some(SurfacingSource::InboxPoll),
                     "withholding must not fabricate a fresh hook/poll receipt: {path}");

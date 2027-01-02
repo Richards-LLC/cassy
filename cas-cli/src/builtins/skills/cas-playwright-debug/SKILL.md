@@ -19,11 +19,11 @@ npx playwright trace open <trace.zip path printed by the failure>
 npx playwright trace actions --errors-only      # gives the failed action's number
 npx playwright trace action <id>                # expected, received, call log
 # fix the cause, then replay only what failed
-npx playwright test --last-failed --project=<name>
+npx playwright test tests/x.spec.ts:42 --last-failed --project=<name>
 npx playwright trace close
 ```
 
-Skip the first command when the failure already has a retained trace. Copy that trace to task artifacts before any rerun: a new run clears the output directory. `--last-failed` reads `.last-run.json` there, so it needs the same config and output directory. Confirm the rerun reports a non-zero passed count.
+Skip the first command when the failure already has a retained trace. Copy that trace to task artifacts before any rerun: a new run clears the output directory. `--last-failed` reads `.last-run.json` there, so it needs the same config and output directory. Always keep the `spec:line`: without that file, `--last-failed` alone runs every test. Confirm the rerun reports a non-zero passed count.
 
 Go further only when the action does not explain the failure, one bounded query at a time. Snapshot queries default to the before phase; pass `--phase after` to see what a failed assertion saw:
 
@@ -48,6 +48,7 @@ Classify the failed action: locator ambiguity/missing match; actionability inclu
 --debug=cli keeps the config's headless setting, so it needs no display or xvfb on macOS or Linux. Plain --debug, --headed and --ui open a window: never use them on macOS, and on Linux only under xvfb-run -a. Run it in the background with a log, which prints the session name.
 
 ```bash
+mkdir -p target
 npx playwright test tests/x.spec.ts:42 --project=<name> --debug=cli > target/pw-debug.log 2>&1 &
 npx playwright cli attach tw-XXXXXX
 npx playwright cli -s=tw-XXXXXX pause-at x.spec.ts:57
@@ -65,6 +66,7 @@ Use the session id after attach; snapshot refs expire after changes. Translate g
 Reach for the chrome-devtools tool (`cas tools`, headless and isolated) when the question is performance traces, Core Web Vitals, network timing or console detail on a live page; Playwright stays the journey driver and trace reader. When one journey needs both, give them one Chrome: start it headless with a scratch profile and attach each side to it.
 
 ```bash
+mkdir -p target
 google-chrome --headless --remote-debugging-port=9333 --user-data-dir="$(mktemp -d)" about:blank > target/chrome.log 2>&1 &
 # Playwright: --cdp-endpoint=http://127.0.0.1:9333   chrome-devtools: --browser-url=http://127.0.0.1:9333
 ```
